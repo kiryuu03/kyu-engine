@@ -35,6 +35,8 @@ def collect_model_results(stages):
                 "response": item.get("response", ""),
                 "mode": item.get("mode", "unknown"),
                 "status": item.get("status", "unknown"),
+                "review_round": item.get("review_round"),
+                "review_phase": item.get("review_phase"),
                 "timestamp": item.get("timestamp"),
             })
     return collected
@@ -51,7 +53,7 @@ def collect_stage_status(stages):
                 if item.get("status") in ("success", "simulated")
             )
             failed = sum(1 for item in items if item.get("status") == "error")
-            output.append({
+            item = {
                 "stage": stage.get("stage"),
                 "name": stage.get("name", "Unknown Stage"),
                 "type": "model_stage",
@@ -59,7 +61,10 @@ def collect_stage_status(stages):
                 "successful_calls": successful,
                 "failed_calls": failed,
                 "status": "completed" if failed == 0 else "completed_with_errors",
-            })
+            }
+            if stage.get("review_rounds"):
+                item["review_rounds"] = stage["review_rounds"]
+            output.append(item)
         elif isinstance(raw_results, dict) and raw_results.get("synthesis"):
             synthesis_status = raw_results["synthesis"].get("status", "unknown")
             output.append({
@@ -87,6 +92,8 @@ def organize_model_contributions(model_results):
             "response": item["response"],
             "mode": item["mode"],
             "status": item["status"],
+            "review_round": item["review_round"],
+            "review_phase": item["review_phase"],
             "timestamp": item["timestamp"],
         })
     return models
@@ -108,6 +115,7 @@ def extract_errors(model_results):
         {
             "model": item["model"],
             "stage": item["stage"],
+            "review_round": item.get("review_round"),
             "error": item["response"],
         }
         for item in model_results if item.get("status") == "error"
@@ -197,13 +205,24 @@ def build_report(task, stages):
             return {"status": "model_generated_unverified", "items": semantic[key]}
         return {"status": unavailable_status, "items": [], "note": note}
 
+    review_protocol = []
+    for stage in stages:
+        rounds = stage.get("review_rounds")
+        if rounds:
+            review_protocol.append({
+                "stage": stage.get("stage"),
+                "name": stage.get("name"),
+                "rounds": rounds,
+            })
+
     report = {
-        "report_version": "0.7.0",
+        "report_version": "0.8.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
         "stages_completed": completed,
         "stage_details": stage_status,
+        "review_protocol": review_protocol,
         "model_contributions": organize_model_contributions(model_results),
         "synthesis": synthesis,
         "agreements": semantic_section(
@@ -247,11 +266,14 @@ def build_report(task, stages):
             "evidence_externally_verified": False,
             "automatic_user_approval": False,
             "semantic_content_requires_human_review": True,
+            "review_rounds_are_sequential_not_simultaneous": True,
         },
         "notice": (
             "Validated Stage 5 JSON means structurally valid model-generated "
             "content only. It does not independently verify facts, evidence, "
-            "citations or recommendations. User approval remains required."
+            "citations or recommendations. Stages 2 and 4 use two sequential "
+            "review rounds, not a simultaneous live group conversation. "
+            "User approval remains required."
         ),
     }
     return report
@@ -269,9 +291,9 @@ def save_report(report):
 
 
 if __name__ == "__main__":
-    print("KIU FINAL REPORT BUILDER v0.7")
+    print("KIU FINAL REPORT BUILDER v0.8")
     print("Module loaded successfully.")
     print("Structured synthesis parsing: READY")
-    print("Agreement and disagreement preservation: READY")
+    print("Two-round peer review tracking: READY")
     print("Evidence verification boundary: EXPLICIT")
     print("User approval protection: READY")
