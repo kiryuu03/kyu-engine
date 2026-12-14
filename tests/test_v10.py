@@ -53,5 +53,28 @@ class DecisionMemoryV10Tests(unittest.TestCase):
         self.assertEqual(list_decisions(self.memory_file, status="confirmed"), [])
 
 
+    def test_loaded_memory_reports_decision_counts(self):
+        from core.project_memory import load_project_memory
+        propose_decision("Pending item", memory_file=self.memory_file)
+        item = propose_decision("Confirmed item", memory_file=self.memory_file)
+        resolve_decision(item["decision_id"], "confirmed", "owner", memory_file=self.memory_file)
+        loaded = load_project_memory(self.memory_file)
+        self.assertEqual(loaded["decision_metadata"]["available_entries"], 2)
+        self.assertEqual(loaded["decision_metadata"]["pending"], 1)
+        self.assertEqual(loaded["decision_metadata"]["confirmed"], 1)
+
+    def test_report_exposes_memory_state_without_approving_anything(self):
+        from core.report_builder import build_report
+        memory = {
+            "memory_available": True,
+            "history_metadata": {"available_entries": 4, "included_entries": 4},
+            "decision_metadata": {"available_entries": 2, "pending": 1, "confirmed": 1, "rejected": 0},
+        }
+        report = build_report("test", [], project_memory=memory)
+        self.assertEqual(report["report_version"], "1.0.0")
+        self.assertEqual(report["project_memory"]["decisions"]["pending"], 1)
+        self.assertFalse(report["approval"]["approved"])
+
+
 if __name__ == "__main__":
     unittest.main()
