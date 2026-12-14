@@ -216,7 +216,7 @@ def build_report(task, stages):
             })
 
     report = {
-        "report_version": "0.8.0",
+        "report_version": "0.9.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
@@ -291,9 +291,9 @@ def save_report(report):
 
 
 if __name__ == "__main__":
-    print("KIU FINAL REPORT BUILDER v0.8")
+    print("KIU FINAL REPORT BUILDER v0.9")
     print("Module loaded successfully.")
     print("Structured synthesis parsing: READY")
-    print("Two-round peer review tracking: READY")
+    print("Two-round peer review tracking: READY\nPersistent project memory: READY")
     print("Evidence verification boundary: EXPLICIT")
     print("User approval protection: READY")
