@@ -50,6 +50,9 @@ def load_project_context():
             "Never pretend to access unavailable history.",
             "Important decisions require user approval.",
             "Task execution records do not equal confirmed decisions.",
+            "Only decisions with status confirmed and approved true are confirmed user decisions.",
+            "Pending and rejected decisions must never be presented as approved.",
+            "A decision can only be confirmed or rejected after an explicit user action.",
             "Separate facts, plans, inferences, assumptions and unverified claims.",
         ],
     }
