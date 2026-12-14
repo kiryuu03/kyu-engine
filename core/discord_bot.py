@@ -10,11 +10,13 @@ sys.path.insert(0, str(BASE / "core"))
 
 from coordinator import prepare_task
 from project_memory import load_project_memory
-from decision_memory import list_decisions, propose_decision, resolve_decision
+from decision_memory import list_decisions, list_decision_events, propose_decision, resolve_decision
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN", "").strip()
 OWNER_ID = os.getenv("KIU_OWNER_DISCORD_ID", "").strip()
 PREFIX = "!task"
+_IN_FLIGHT = set()
+_IN_FLIGHT_LOCK = asyncio.Lock()
 
 intents = discord.Intents.default()
 intents.message_content = True
@@ -60,6 +62,21 @@ def _decision_list():
     return "\n".join(lines)
 
 
+def _decision_audit():
+    events = list_decision_events(limit=15)
+    if not events:
+        return "目前没有决定审计记录。"
+    lines = ["KIU DECISION AUDIT LOG"]
+    for event in reversed(events):
+        lines.append(
+            str(event.get("occurred_at", "")) + " | " +
+            str(event.get("event_type", "")) + " | " +
+            str(event.get("decision_id", "")) + " | " +
+            str(event.get("actor") or "unknown actor")
+        )
+    return "\n".join(lines)
+
+
 @client.event
 async def on_ready():
     print("KIU ENGINE DISCORD BOT ONLINE")
@@ -77,15 +94,28 @@ async def on_message(message):
     if content == "!memory":
         try:
             await message.reply(_memory_summary()[:1900])
-        except Exception:
+        except Exception as error:
+            print("MEMORY COMMAND ERROR:", repr(error))
             await message.reply("无法读取项目记忆，请检查 Codespaces 终端错误记录。")
         return
 
     if content == "!decisions":
         try:
             await message.reply(_decision_list()[:1900])
-        except Exception:
+        except Exception as error:
+            print("DECISIONS COMMAND ERROR:", repr(error))
             await message.reply("无法读取决定记录，请检查项目记忆文件。")
+        return
+
+    if content == "!decision-log":
+        if not _is_owner(message.author.id):
+            await message.reply("只有项目所有者可以查看决定审计记录。")
+            return
+        try:
+            await message.reply(_decision_audit()[:1900])
+        except Exception as error:
+            print("DECISION AUDIT ERROR:", repr(error))
+            await message.reply("无法读取审计记录，请检查项目记忆文件。")
         return
 
     if content.startswith("!decision"):
@@ -97,17 +127,18 @@ async def on_message(message):
             await message.reply("用法：!decision propose <内容> / confirm <ID> / reject <ID> <原因>")
             return
         action = parts[1].lower()
+        actor = "discord:" + str(message.author.id)
         try:
             if action == "propose" and len(parts) == 3:
-                item = await asyncio.to_thread(propose_decision, parts[2])
+                item = await asyncio.to_thread(propose_decision, parts[2], actor=actor)
                 await message.reply("已新增待决定事项：" + item["decision_id"] + "\n" + item["title"])
-            elif action == "confirm" and len(parts) >= 3:
-                item = await asyncio.to_thread(resolve_decision, parts[2], "confirmed", "discord:" + str(message.author.id))
+            elif action == "confirm" and len(parts) == 3:
+                item = await asyncio.to_thread(resolve_decision, parts[2], "confirmed", actor)
                 await message.reply("已记录用户明确确认：" + item["decision_id"])
             elif action == "reject" and len(parts) == 3:
                 values = parts[2].split(maxsplit=1)
                 note = values[1] if len(values) > 1 else ""
-                item = await asyncio.to_thread(resolve_decision, values[0], "rejected", "discord:" + str(message.author.id), note)
+                item = await asyncio.to_thread(resolve_decision, values[0], "rejected", actor, note)
                 await message.reply("已记录用户否决：" + item["decision_id"])
             else:
                 await message.reply("用法：!decision propose <内容> / confirm <ID> / reject <ID> <原因>")
@@ -123,6 +154,15 @@ async def on_message(message):
     if not task:
         await message.reply("请在 !task 后面输入任务内容。")
         return
+
+    # Prevent the same task from being launched twice in the same Discord channel
+    # while its first execution is still running. Different tasks remain parallel.
+    task_key = (message.guild.id if message.guild else 0, message.channel.id, " ".join(task.casefold().split()))
+    async with _IN_FLIGHT_LOCK:
+        if task_key in _IN_FLIGHT:
+            await message.reply("相同任务正在执行中，已拦截重复提交。请等待原任务完成。")
+            return
+        _IN_FLIGHT.add(task_key)
 
     await message.reply("任务已接收，正在执行五阶段流程……")
     try:
@@ -156,6 +196,9 @@ async def on_message(message):
     except Exception as error:
         print("TASK ERROR:", repr(error))
         await message.reply("任务执行失败，未将失败任务标记为成功。请检查 Codespaces 终端错误记录。")
+    finally:
+        async with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT.discard(task_key)
 
 
 if not TOKEN:
