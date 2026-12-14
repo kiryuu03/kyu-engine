@@ -6,12 +6,13 @@ from pathlib import Path
 try:
     from .ai_adapter import call_model
     from .workflow_engine import get_all_stages
+    from .project_memory import load_project_memory as read_project_memory
 except ImportError:
     from ai_adapter import call_model
     from workflow_engine import get_all_stages
+    from project_memory import load_project_memory as read_project_memory
 
 BASE = Path(__file__).resolve().parent.parent
-MEMORY_FILE = BASE / "memory" / "project_history.json"
 MODELS = ["ChatGPT", "Gemini", "Claude"]
 STAGE_MODEL_RULES = {
     1: ["ChatGPT", "Gemini", "Claude"],
@@ -30,15 +31,7 @@ def current_mode():
 
 
 def load_project_memory():
-    if not MEMORY_FILE.exists():
-        return {"warning": "Project memory file is missing."}
-    try:
-        return json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError) as error:
-        return {
-            "warning": "Project memory could not be loaded.",
-            "error": type(error).__name__,
-        }
+    return read_project_memory()
 
 
 def load_project_context():
@@ -46,7 +39,8 @@ def load_project_context():
         "project_memory": load_project_memory(),
         "rule_001": (
             "Before every analysis or review, inspect all available "
-            "relevant project history and confirmed decisions."
+            "relevant project history and confirmed decisions. Recent task "
+            "execution records are context only, not approved decisions."
         ),
         "principles": [
             "Do not ignore confirmed decisions.",
@@ -55,6 +49,7 @@ def load_project_context():
             "Majority agreement is not proof.",
             "Never pretend to access unavailable history.",
             "Important decisions require user approval.",
+            "Task execution records do not equal confirmed decisions.",
             "Separate facts, plans, inferences, assumptions and unverified claims.",
         ],
     }
@@ -151,10 +146,7 @@ def build_stage_prompt(
     ]
     if round_instruction:
         prompt_parts.append(round_instruction)
-    prompt_parts.extend([
-        "FULL CONTEXT:",
-        serialize_context(common),
-    ])
+    prompt_parts.extend(["FULL CONTEXT:", serialize_context(common)])
     return "\n\n".join(prompt_parts)
 
 
@@ -187,13 +179,8 @@ def _run_model_round(
     stage_results = []
     for model in models:
         prompt = build_stage_prompt(
-            task,
-            stage,
-            model,
-            previous_results,
-            project_context,
-            review_round=review_round,
-            review_phase=review_phase,
+            task, stage, model, previous_results, project_context,
+            review_round=review_round, review_phase=review_phase,
             peer_review_results=peer_review_results,
         )
         try:
@@ -210,16 +197,13 @@ def _run_model_round(
             result["review_phase"] = review_phase
             result["timestamp"] = datetime.now(timezone.utc).isoformat()
         except Exception as error:
-            result = _error_result(
-                model, stage, mode, error, review_round, review_phase
-            )
+            result = _error_result(model, stage, mode, error, review_round, review_phase)
         stage_results.append(result)
     return stage_results
 
 
 def run_stage(task, stage, previous_results, project_context):
     models = STAGE_MODEL_RULES[stage]
-
     if stage not in REVIEW_ROUND_NAMES:
         phase = "independent_analysis" if stage == 1 else "claude_independent_review"
         return _run_model_round(
@@ -228,28 +212,22 @@ def run_stage(task, stage, previous_results, project_context):
         )
 
     if stage == 2:
-        first_phase = "initial_cross_review"
-        second_phase = "response_to_peer_reviews"
+        first_phase, second_phase = "initial_cross_review", "response_to_peer_reviews"
     else:
-        first_phase = "independent_final_review"
-        second_phase = "joint_reconciliation_review"
+        first_phase, second_phase = "independent_final_review", "joint_reconciliation_review"
 
     first_round = _run_model_round(
         task, stage, models, previous_results, project_context,
         review_round=1, review_phase=first_phase,
     )
-
     first_round_record = {
         "stage": stage,
         "name": REVIEW_ROUND_NAMES[stage][0],
         "results": first_round,
     }
-    second_context = list(previous_results) + [first_round_record]
-
     second_round = _run_model_round(
-        task, stage, models, second_context, project_context,
-        review_round=2,
-        review_phase=second_phase,
+        task, stage, models, list(previous_results) + [first_round_record],
+        project_context, review_round=2, review_phase=second_phase,
         peer_review_results=first_round,
     )
     return first_round + second_round
@@ -257,11 +235,7 @@ def run_stage(task, stage, previous_results, project_context):
 
 def compact_results(results):
     return [
-        {
-            "stage": stage["stage"],
-            "name": stage["name"],
-            "results": stage["results"],
-        }
+        {"stage": stage["stage"], "name": stage["name"], "results": stage["results"]}
         for stage in results
     ]
 
@@ -275,13 +249,9 @@ def build_synthesis_prompt(task, previous_results, project_context):
         "recommendations": [{"recommendation": "string", "rationale": "string", "support": ["string"], "caveats": ["string"]}],
         "execution_steps": [{"step": 1, "action": "string", "owner": "string", "dependency": "string or none"}],
         "unresolved_questions": ["string"],
-        "approval_required": True
+        "approval_required": True,
     }
-    context = {
-        "task": task,
-        "project_context": project_context,
-        "stage_1_to_4_results": previous_results,
-    }
+    context = {"task": task, "project_context": project_context, "stage_1_to_4_results": previous_results}
     return (
         "You are the Stage 5 Coordinator for Kiu Evolution Engine. "
         "Synthesize the actual model responses supplied below, including "
@@ -293,8 +263,7 @@ def build_synthesis_prompt(task, previous_results, project_context):
         "anything. Return ONLY valid JSON matching this schema, with every "
         "top-level key present and arrays when empty: "
         + json.dumps(output_contract, ensure_ascii=False)
-        + "\n\nINPUT:\n"
-        + serialize_context(context)
+        + "\n\nINPUT:\n" + serialize_context(context)
     )
 
 
@@ -303,28 +272,18 @@ def run_synthesis(task, previous_results, project_context):
     enabled = os.getenv("KIU_ENABLE_SYNTHESIS", "").strip().lower() == "true"
     if mode != "live":
         return {
-            "status": "not_run_mock",
-            "mode": mode,
-            "enabled": enabled,
-            "message": (
-                "MOCK mode does not perform semantic synthesis. "
-                "No consensus, evidence, risks or recommendations were fabricated."
-            ),
+            "status": "not_run_mock", "mode": mode, "enabled": enabled,
+            "message": "MOCK mode does not perform semantic synthesis. No content was fabricated.",
         }
     if not enabled:
         return {
-            "status": "disabled",
-            "mode": mode,
-            "enabled": False,
-            "message": (
-                "Stage 5 synthesis is disabled. Set KIU_ENABLE_SYNTHESIS=true "
-                "only after explicitly authorizing the additional OpenAI API call."
-            ),
+            "status": "disabled", "mode": mode, "enabled": False,
+            "message": "Stage 5 synthesis is disabled pending explicit authorization of the additional OpenAI API call.",
         }
-    prompt = build_synthesis_prompt(task, previous_results, project_context)
     try:
-        result = call_model("ChatGPT", prompt, 5, mode)
-        result = dict(result)
+        result = dict(call_model(
+            "ChatGPT", build_synthesis_prompt(task, previous_results, project_context), 5, mode
+        ))
         result["timestamp"] = datetime.now(timezone.utc).isoformat()
         result["purpose"] = "stage_5_semantic_synthesis"
         return result
@@ -334,9 +293,7 @@ def run_synthesis(task, previous_results, project_context):
 
 def create_final_report(task, results, synthesis):
     calls = [
-        item
-        for stage in results
-        for item in stage["results"]
+        item for stage in results for item in stage["results"]
         if isinstance(stage.get("results"), list) and isinstance(item, dict)
     ]
     successful = [
@@ -344,11 +301,8 @@ def create_final_report(task, results, synthesis):
         if item.get("status") in ("success", "simulated")
     ]
     failed = [
-        {
-            "model": item.get("model", "unknown"),
-            "stage": item.get("stage"),
-            "error": item.get("response", "Unknown error"),
-        }
+        {"model": item.get("model", "unknown"), "stage": item.get("stage"),
+         "error": item.get("response", "Unknown error")}
         for item in calls if item.get("status") == "error"
     ]
     return {
@@ -365,11 +319,7 @@ def create_final_report(task, results, synthesis):
         "notice": (
             "MOCK responses are simulated; Stage 5 semantic synthesis was not run."
             if current_mode() == "mock"
-            else (
-                "Stages 2 and 4 use two sequential review rounds, not a "
-                "simultaneous live group chat. Stage 5 synthesis is a separate "
-                "OpenAI call when explicitly enabled."
-            )
+            else "Stages 2 and 4 use two sequential review rounds, not simultaneous live group chat."
         ),
     }
 
@@ -378,39 +328,20 @@ def run_workflow(task):
     workflow = get_all_stages()
     project_context = load_project_context()
     results = []
-
     for stage_number in range(1, 5):
         stage_definition = workflow[stage_number - 1]
-        previous = compact_results(results)
-        stage_results = run_stage(
-            task, stage_number, previous, project_context
-        )
+        stage_results = run_stage(task, stage_number, compact_results(results), project_context)
         review_rounds = []
         if stage_number in REVIEW_ROUND_NAMES:
-            for round_number, round_name in enumerate(
-                REVIEW_ROUND_NAMES[stage_number], start=1
-            ):
-                round_calls = [
-                    item for item in stage_results
-                    if item.get("review_round") == round_number
-                ]
+            for round_number, round_name in enumerate(REVIEW_ROUND_NAMES[stage_number], start=1):
+                round_calls = [item for item in stage_results if item.get("review_round") == round_number]
                 review_rounds.append({
-                    "round": round_number,
-                    "name": round_name,
+                    "round": round_number, "name": round_name,
                     "model_calls": len(round_calls),
-                    "successful_calls": sum(
-                        1 for item in round_calls
-                        if item.get("status") in ("success", "simulated")
-                    ),
-                    "failed_calls": sum(
-                        1 for item in round_calls if item.get("status") == "error"
-                    ),
+                    "successful_calls": sum(1 for item in round_calls if item.get("status") in ("success", "simulated")),
+                    "failed_calls": sum(1 for item in round_calls if item.get("status") == "error"),
                 })
-        stage_record = {
-            "stage": stage_number,
-            "name": stage_definition["name"],
-            "results": stage_results,
-        }
+        stage_record = {"stage": stage_number, "name": stage_definition["name"], "results": stage_results}
         if review_rounds:
             stage_record["review_rounds"] = review_rounds
         results.append(stage_record)
@@ -418,18 +349,12 @@ def run_workflow(task):
     prior_context = compact_results(results)
     synthesis = run_synthesis(task, prior_context, project_context)
     final_report = create_final_report(task, results, synthesis)
-    final_definition = workflow[4]
-    results.append({
-        "stage": 5,
-        "name": final_definition["name"],
-        "results": final_report,
-    })
+    results.append({"stage": 5, "name": workflow[4]["name"], "results": final_report})
     return results
 
 
 if __name__ == "__main__":
     import sys
-
     if len(sys.argv) < 2:
         sys.exit("请在命令后输入任务内容")
     task = " ".join(sys.argv[1:])
@@ -437,22 +362,10 @@ if __name__ == "__main__":
     report_dir = BASE / "reports"
     report_dir.mkdir(exist_ok=True)
     report_file = report_dir / "latest_workflow.json"
-    report_file.write_text(
-        json.dumps(output, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    print("KIU WORKFLOW RUNNER v0.8")
+    report_file.write_text(json.dumps(output, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("KIU WORKFLOW RUNNER v0.9")
     print("Mode:", current_mode().upper())
     print("Stages completed:", len(output))
     print("Stage 5 synthesis:", output[-1]["results"].get("synthesis", {}).get("status"))
-    for stage in output:
-        print(str(stage["stage"]) + ". " + stage["name"])
-        for round_info in stage.get("review_rounds", []):
-            print(
-                "   Round " + str(round_info["round"]) + ": "
-                + round_info["name"] + " — "
-                + str(round_info["successful_calls"]) + "/"
-                + str(round_info["model_calls"]) + " successful"
-            )
     print("Report saved:", report_file)
     print("KIU WORKFLOW RUNNER COMPLETED")

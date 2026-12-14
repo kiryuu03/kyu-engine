@@ -1,0 +1,91 @@
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent
+DEFAULT_MEMORY_FILE = BASE / "memory" / "project_history.json"
+DEFAULT_HISTORY_LIMIT = 50
+
+
+def _read_memory(path):
+    if not path.exists():
+        return {
+            "project": "Kiu Evolution Engine",
+            "version": "0.9.0",
+            "history": [],
+            "confirmed_rules": [],
+            "ai_roles": {},
+            "important_principles": [],
+        }
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("Project memory root must be a JSON object.")
+    if not isinstance(data.get("history", []), list):
+        raise ValueError("Project memory history must be a list.")
+    return data
+
+
+def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
+    path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
+    try:
+        data = _read_memory(path)
+    except (OSError, json.JSONDecodeError, ValueError) as error:
+        return {
+            "warning": "Project memory could not be loaded.",
+            "error": type(error).__name__,
+            "history": [],
+            "memory_available": False,
+        }
+
+    history = data.get("history", [])
+    included = history[-history_limit:] if history_limit else []
+    result = dict(data)
+    result["history"] = included
+    result["history_metadata"] = {
+        "available_entries": len(history),
+        "included_entries": len(included),
+        "older_entries_omitted": max(0, len(history) - len(included)),
+        "limit": history_limit,
+    }
+    result["memory_available"] = True
+    return result
+
+
+def append_task_record(task_record, memory_file=None):
+    path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = _read_memory(path)
+    history = data.setdefault("history", [])
+    if not isinstance(history, list):
+        raise ValueError("Project memory history must be a list.")
+
+    record = {
+        "record_type": "task_execution",
+        "task_id": task_record["task_id"],
+        "task": task_record["task"],
+        "completed_at": task_record.get(
+            "completed_at", datetime.now(timezone.utc).isoformat()
+        ),
+        "status": task_record.get("status", "completed"),
+        "mode": task_record.get("mode", "unknown"),
+        "report_version": task_record.get("report_version", "unknown"),
+        "report_path": task_record.get("report_path"),
+        "models": task_record.get("models", []),
+        "approval_status": "waiting_for_user",
+        "approved": False,
+        "decisions_confirmed": [],
+        "note": (
+            "Execution metadata only. Model recommendations are not "
+            "confirmed decisions and require explicit user approval."
+        ),
+    }
+    history.append(record)
+
+    temporary = path.with_suffix(path.suffix + ".tmp")
+    temporary.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    os.replace(temporary, path)
+    return record
