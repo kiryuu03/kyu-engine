@@ -1,11 +1,48 @@
 import json
 import os
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 DEFAULT_MEMORY_FILE = BASE / "memory" / "project_history.json"
 DEFAULT_HISTORY_LIMIT = 50
+
+_LOCKS_GUARD = threading.Lock()
+_PATH_LOCKS = {}
+
+
+def _thread_lock_for(path):
+    key = str(path.resolve())
+    with _LOCKS_GUARD:
+        return _PATH_LOCKS.setdefault(key, threading.RLock())
+
+
+@contextmanager
+def memory_transaction(path):
+    """Serialize read-modify-write operations for one memory file.
+
+    Uses a per-path thread lock and an OS file lock where fcntl is available.
+    The fallback remains thread-safe on platforms without fcntl.
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    thread_lock = _thread_lock_for(path)
+    with thread_lock:
+        lock_path = path.with_suffix(path.suffix + ".lock")
+        with lock_path.open("a+", encoding="utf-8") as lock_file:
+            try:
+                import fcntl
+            except ImportError:
+                fcntl = None
+            if fcntl is not None:
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                if fcntl is not None:
+                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _read_memory(path):
@@ -65,40 +102,40 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
 
 def append_task_record(task_record, memory_file=None):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    data = _read_memory(path)
-    data["version"] = "1.1.0"
-    data.setdefault("decisions", [])
-    history = data.setdefault("history", [])
-    if not isinstance(history, list):
-        raise ValueError("Project memory history must be a list.")
+    with memory_transaction(path):
+        data = _read_memory(path)
+        data["version"] = "1.1.0"
+        data.setdefault("decisions", [])
+        history = data.setdefault("history", [])
+        if not isinstance(history, list):
+            raise ValueError("Project memory history must be a list.")
 
-    record = {
-        "record_type": "task_execution",
-        "task_id": task_record["task_id"],
-        "task": task_record["task"],
-        "completed_at": task_record.get(
-            "completed_at", datetime.now(timezone.utc).isoformat()
-        ),
-        "status": task_record.get("status", "completed"),
-        "mode": task_record.get("mode", "unknown"),
-        "report_version": task_record.get("report_version", "unknown"),
-        "report_path": task_record.get("report_path"),
-        "models": task_record.get("models", []),
-        "approval_status": "waiting_for_user",
-        "approved": False,
-        "decisions_confirmed": [],
-        "note": (
-            "Execution metadata only. Model recommendations are not "
-            "confirmed decisions and require explicit user approval."
-        ),
-    }
-    history.append(record)
+        record = {
+            "record_type": "task_execution",
+            "task_id": task_record["task_id"],
+            "task": task_record["task"],
+            "completed_at": task_record.get(
+                "completed_at", datetime.now(timezone.utc).isoformat()
+            ),
+            "status": task_record.get("status", "completed"),
+            "mode": task_record.get("mode", "unknown"),
+            "report_version": task_record.get("report_version", "unknown"),
+            "report_path": task_record.get("report_path"),
+            "models": task_record.get("models", []),
+            "approval_status": "waiting_for_user",
+            "approved": False,
+            "decisions_confirmed": [],
+            "note": (
+                "Execution metadata only. Model recommendations are not "
+                "confirmed decisions and require explicit user approval."
+            ),
+        }
+        history.append(record)
 
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(
-        json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
-    os.replace(temporary, path)
-    return record
+        temporary = path.with_suffix(path.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        os.replace(temporary, path)
+        return record
