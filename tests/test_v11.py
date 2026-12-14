@@ -1,6 +1,7 @@
 import json
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from core.decision_memory import (
@@ -9,6 +10,7 @@ from core.decision_memory import (
     propose_decision,
     resolve_decision,
 )
+from core.project_memory import append_task_record
 
 
 class DecisionAuditV11Tests(unittest.TestCase):
@@ -61,6 +63,40 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(len(events), 2)
         self.assertTrue(events[0]["title"].endswith("2"))
         self.assertTrue(events[1]["title"].endswith("3"))
+
+    def test_non_positive_audit_limit_returns_no_events(self):
+        propose_decision("One", actor="owner", memory_file=self.memory_file)
+        self.assertEqual(list_decision_events(self.memory_file, limit=0), [])
+        self.assertEqual(list_decision_events(self.memory_file, limit=-1), [])
+
+    def test_concurrent_decision_and_history_writes_are_not_lost(self):
+        decision_count = 24
+        history_count = 24
+
+        def add_decision(index):
+            return propose_decision(
+                "Concurrent decision " + str(index),
+                actor="concurrency-test",
+                memory_file=self.memory_file,
+            )
+
+        def add_history(index):
+            return append_task_record(
+                {"task_id": "TASK-" + str(index), "task": "Concurrent task " + str(index)},
+                memory_file=self.memory_file,
+            )
+
+        jobs = []
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            jobs.extend(pool.submit(add_decision, index) for index in range(decision_count))
+            jobs.extend(pool.submit(add_history, index) for index in range(history_count))
+            for job in jobs:
+                job.result()
+
+        data = json.loads(self.memory_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(data["decisions"]), decision_count)
+        self.assertEqual(len(data["decision_events"]), decision_count)
+        self.assertEqual(len(data["history"]), history_count)
 
 
 if __name__ == "__main__":
