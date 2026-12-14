@@ -4,13 +4,8 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 SYNTHESIS_ARRAY_FIELDS = (
-    "agreements",
-    "disagreements",
-    "evidence",
-    "risks",
-    "recommendations",
-    "execution_steps",
-    "unresolved_questions",
+    "agreements", "disagreements", "evidence", "risks",
+    "recommendations", "execution_steps", "unresolved_questions",
 )
 
 
@@ -51,7 +46,7 @@ def collect_stage_status(stages):
             successful = sum(1 for item in items if item.get("status") in ("success", "simulated"))
             failed = sum(1 for item in items if item.get("status") == "error")
             item = {
-                "stage": stage.get("stage),
+                "stage": stage.get("stage"),
                 "name": stage.get("name", "Unknown Stage"),
                 "type": "model_stage",
                 "model_calls": len(items),
@@ -63,12 +58,11 @@ def collect_stage_status(stages):
                 item["review_rounds"] = stage["review_rounds"]
             output.append(item)
         elif isinstance(raw_results, dict) and raw_results.get("synthesis"):
-            synthesis_status = raw_results["synthesis"].get("status", "unknown")
             output.append({
                 "stage": stage.get("stage"),
                 "name": stage.get("name", "Final Report"),
                 "type": "coordinator_synthesis",
-                "status": synthesis_status,
+                "status": raw_results["synthesis"].get("status", "unknown"),
             })
         else:
             output.append({
@@ -97,7 +91,11 @@ def organize_model_contributions(model_results):
 
 
 def detect_modes(model_results):
-    modes = sorted({item.get("mode", "unknown") for item in model_results if item.get("mode") not in (None, "unknown")})
+    modes = sorted({
+        item.get("mode", "unknown")
+        for item in model_results
+        if item.get("mode") not in (None, "unknown")
+    })
     if not modes:
         return "unknown"
     return modes[0] if len(modes) == 1 else "mixed"
@@ -105,7 +103,12 @@ def detect_modes(model_results):
 
 def extract_errors(model_results):
     return [
-        {"model": item["model"], "stage": item["stage"], "review_round": item.get("review_round), "error": item["response"]}
+        {
+            "model": item["model"],
+            "stage": item["stage"],
+            "review_round": item.get("review_round"),
+            "error": item["response"],
+        }
         for item in model_results if item.get("status") == "error"
     ]
 
@@ -118,10 +121,15 @@ def _parse_synthesis(stages):
         synthesis = payload["synthesis"]
         status = synthesis.get("status", "unknown")
         result = {
-            "status": status, "model": synthesis.get("model", "ChatGPT"),
-            "mode": synthesis.get("mode", "unknown"), "enabled": synthesis.get("enabled),
-            "message": synthesis.get("message"), "timestamp": synthesis.get("timestamp),
-            "content": None, "raw_response": synthesis.get("response), "validation_errors": [],
+            "status": status,
+            "model": synthesis.get("model", "ChatGPT"),
+            "mode": synthesis.get("mode", "unknown"),
+            "enabled": synthesis.get("enabled"),
+            "message": synthesis.get("message"),
+            "timestamp": synthesis.get("timestamp"),
+            "content": None,
+            "raw_response": synthesis.get("response"),
+            "validation_errors": [],
         }
         if status != "success":
             return result
@@ -153,7 +161,13 @@ def _parse_synthesis(stages):
             result["status"] = "invalid_json"
             result["validation_errors"].append(type(error).__name__ + ": " + str(error))
         return result
-    return {"status": "missing", "content": None, "raw_response": None, "validation_errors": [], "message": "No Stage 5 synthesis payload was found."}
+    return {
+        "status": "missing",
+        "content": None,
+        "raw_response": None,
+        "validation_errors": [],
+        "message": "No Stage 5 synthesis payload was found.",
+    }
 
 
 def build_report(task, stages, project_memory=None):
@@ -162,7 +176,10 @@ def build_report(task, stages, project_memory=None):
     semantic = synthesis.get("content") if synthesis.get("status") == "validated" else None
     modes = detect_modes(model_results)
     stage_status = collect_stage_status(stages)
-    completed = sum(1 for item in stage_status if item["status"] in ("completed", "report_generated", "validated", "not_run_mock", "disabled"))
+    completed = sum(
+        1 for item in stage_status
+        if item["status"] in ("completed", "report_generated", "validated", "not_run_mock", "disabled")
+    )
 
     def semantic_section(key, unavailable_status, note):
         if semantic is not None:
@@ -173,10 +190,13 @@ def build_report(task, stages, project_memory=None):
     for stage in stages:
         rounds = stage.get("review_rounds")
         if rounds:
-            review_protocol.append({"stage": stage.get("stage"), "name": stage.get("name"), "rounds": rounds})
+            review_protocol.append({
+                "stage": stage.get("stage"),
+                "name": stage.get("name"),
+                "rounds": rounds,
+            })
 
     memory = project_memory if isinstance(project_memory, dict) else {}
-    decision_metadata = memory.get("decision_metadata", {})
     report = {
         "report_version": "1.0.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
@@ -188,7 +208,7 @@ def build_report(task, stages, project_memory=None):
         "project_memory": {
             "available": memory.get("memory_available", False),
             "execution_history": memory.get("history_metadata", {}),
-            "decisions": decision_metadata,
+            "decisions": memory.get("decision_metadata", {}),
             "warning": memory.get("warning"),
         },
         "model_contributions": organize_model_contributions(model_results),
