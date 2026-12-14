@@ -1,0 +1,43 @@
+
+{
+  "models": {
+      "ChatGPT": {
+            "role": "Project Coordinator",
+                  "responsibilities": [
+                          "Project planning",
+                                  "Execution feasibility",
+                                          "Data analysis",
+                                                  "Coordination",
+                                                          "Final report preparation"
+                                                                ]
+                                                                    },
+                                                                        "Gemini": {
+                                                                              "role": "Strategy and Research",
+                                                                                    "responsibilities": [
+                                                                                            "Creative ideas",
+                                                                                                    "Market research",
+                                                                                                            "Alternative strategies",
+                                                                                                                    "Opportunity analysis"
+                                                                                                                          ]
+                                                                                                                              },
+                                                                                                                                  "Claude": {
+                                                                                                                                        "role": "Independent Critical Reviewer",
+                                                                                                                                              "responsibilities": [
+                                                                                                                                                      "Logical error detection",
+                                                                                                                                                              "Risk assessment",
+                                                                                                                                                                      "Missing information detection",
+                                                                                                                                                                              "Challenge assumptions",
+                                                                                                                                                                                      "Provide complete alternative solutions"
+                                                                                                                                                                                            ]
+                                                                                                                                                                                                }
+                                                                                                                                                                                                  },
+                                                                                                                                                                                                    "shared_rules": [
+                                                                                                                                                                                                        "All models must follow Rule 001.",
+                                                                                                                                                                                                            "All models must review accessible project history.",
+                                                                                                                                                                                                                "All models must participate in Final Joint Review.",
+                                                                                                                                                                                                                    "Disagreements must be preserved.",
+                                                                                                                                                                                                                        "Majority vote does not determine correctness.",
+                                                                                                                                                                                                                            "User approval is required for important decisions."
+                                                                                                                                                                                                                              ]
+                                                                                                                                                                                                                              }
+

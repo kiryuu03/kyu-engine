@@ -1,0 +1,27 @@
+
+{
+  "project": "Kiu Evolution Engine",
+    "version": "0.1.0",
+      "history": [],
+        "confirmed_rules": [
+            {
+                  "id": "RULE_001",
+                        "priority": "HIGHEST",
+                              "rule": "Every AI must review all accessible project history before responding."
+                                  }
+                                    ],
+                                      "ai_roles": {
+                                          "ChatGPT": "Planning, coordination and analysis",
+                                              "Gemini": "Strategy, creativity and research",
+                                                  "Claude": "Independent review, criticism and risk analysis"
+                                                    },
+                                                      "important_principles": [
+                                                          "Do not ignore confirmed decisions.",
+                                                              "Do not repeat rejected ideas without new evidence.",
+                                                                  "Preserve disagreements between AI models.",
+                                                                      "Do not treat majority agreement as proof of correctness.",
+                                                                          "Never pretend to have accessed unavailable history."
+                                                                            ]
+                                                                            }
+
+

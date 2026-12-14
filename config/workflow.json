@@ -1,0 +1,40 @@
+
+{
+  "workflow_name": "Kiu Evolution Engine Collaboration",
+    "stages": [
+        {
+              "id": 1,
+                    "name": "Independent Analysis",
+                          "participants": ["ChatGPT", "Gemini", "Claude"],
+                                "rule": "Each AI analyzes independently without seeing other answers."
+                                    },
+                                        {
+                                              "id": 2,
+                                                    "name": "Cross Review",
+                                                          "participants": ["ChatGPT", "Gemini", "Claude"],
+                                                                "rule": "Challenge other analyses and provide alternative solutions."
+                                                                    },
+                                                                        {
+                                                                              "id": 3,
+                                                                                    "name": "Claude Independent Review",
+                                                                                          "participants": ["Claude"],
+                                                                                                "rule": "Identify logical errors, risks and missing information. Provide a complete alternative plan."
+                                                                                                    },
+                                                                                                        {
+                                                                                                              "id": 4,
+                                                                                                                    "name": "Final Joint Review",
+                                                                                                                          "participants": ["ChatGPT", "Gemini", "Claude"],
+                                                                                                                                "rule": "All three AIs jointly review the analyses, disagreements, evidence and proposed solutions."
+                                                                                                                                    },
+                                                                                                                                        {
+                                                                                                                                              "id": 5,
+                                                                                                                                                    "name": "Final Report",
+                                                                                                                                                          "participants": ["Coordinator"],
+                                                                                                                                                                "rule": "Produce the best combined recommendation, execution steps, evidence, risks and unresolved disagreements."
+                                                                                                                                                                    }
+                                                                                                                                                                      ],
+                                                                                                                                                                        "final_approval": "User must approve important project decisions.",
+                                                                                                                                                                          "majority_vote": false,
+                                                                                                                                                                            "preserve_disagreements": true
+                                                                                                                                                                            }
+
