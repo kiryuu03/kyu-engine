@@ -9,8 +9,11 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "core"))
 
 from coordinator import prepare_task
+from project_memory import load_project_memory
+from decision_memory import list_decisions, propose_decision, resolve_decision
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN", "").strip()
+OWNER_ID = os.getenv("KIU_OWNER_DISCORD_ID", "").strip()
 PREFIX = "!task"
 
 intents = discord.Intents.default()
@@ -18,21 +21,105 @@ intents.message_content = True
 client = discord.Client(intents=intents)
 
 
+def _is_owner(user_id):
+    return bool(OWNER_ID) and str(user_id) == OWNER_ID
+
+
+def _memory_summary():
+    memory = load_project_memory()
+    decisions = list_decisions()
+    history = memory.get("history", [])
+    pending = sum(1 for item in decisions if item.get("status") == "pending")
+    confirmed = sum(1 for item in decisions if item.get("status") == "confirmed")
+    rejected = sum(1 for item in decisions if item.get("status") == "rejected")
+    latest = history[-3:]
+    lines = [
+        "KIU PROJECT MEMORY",
+        "Memory available: " + str(memory.get("memory_available", False)),
+        "Execution records loaded: " + str(len(history)),
+        "Decisions: " + str(len(decisions)),
+        "Pending: " + str(pending) + " | Confirmed: " + str(confirmed) + " | Rejected: " + str(rejected),
+    ]
+    for item in latest:
+        lines.append("- " + str(item.get("completed_at", "time unknown")) + ": " + str(item.get("task", ""))[:120])
+    if memory.get("warning"):
+        lines.append("WARNING: " + str(memory["warning"]))
+    return "\n".join(lines)
+
+
+def _decision_list():
+    decisions = list_decisions()
+    if not decisions:
+        return "目前没有已记录的决定。使用 !decision propose <内容> 新增待决定事项。"
+    lines = ["KIU DECISION MEMORY"]
+    for item in decisions[-15:]:
+        lines.append(
+            str(item.get("decision_id")) + " | " + str(item.get("status")) +
+            " | " + str(item.get("title"))
+        )
+    return "\n".join(lines)
+
+
 @client.event
 async def on_ready():
     print("KIU ENGINE DISCORD BOT ONLINE")
     print("Bot:", client.user)
     print("Command:", PREFIX)
+    print("Owner decision controls:", "enabled" if OWNER_ID else "disabled (KIU_OWNER_DISCORD_ID not set)")
 
 
 @client.event
 async def on_message(message):
     if message.author.bot:
         return
-    if not message.content.startswith(PREFIX):
+    content = message.content.strip()
+
+    if content == "!memory":
+        try:
+            await message.reply(_memory_summary()[:1900])
+        except Exception:
+            await message.reply("无法读取项目记忆，请检查 Codespaces 终端错误记录。")
         return
 
-    task = message.content[len(PREFIX):].strip()
+    if content == "!decisions":
+        try:
+            await message.reply(_decision_list()[:1900])
+        except Exception:
+            await message.reply("无法读取决定记录，请检查项目记忆文件。")
+        return
+
+    if content.startswith("!decision"):
+        if not _is_owner(message.author.id):
+            await message.reply("只有已配置的项目所有者可以新增或确认决定。")
+            return
+        parts = content.split(maxsplit=2)
+        if len(parts) < 2:
+            await message.reply("用法：!decision propose <内容> / confirm <ID> / reject <ID> <原因>")
+            return
+        action = parts[1].lower()
+        try:
+            if action == "propose" and len(parts) == 3:
+                item = await asyncio.to_thread(propose_decision, parts[2])
+                await message.reply("已新增待决定事项：" + item["decision_id"] + "\n" + item["title"])
+            elif action == "confirm" and len(parts) >= 3:
+                item = await asyncio.to_thread(resolve_decision, parts[2], "confirmed", "discord:" + str(message.author.id))
+                await message.reply("已记录用户明确确认：" + item["decision_id"])
+            elif action == "reject" and len(parts) == 3:
+                values = parts[2].split(maxsplit=1)
+                note = values[1] if len(values) > 1 else ""
+                item = await asyncio.to_thread(resolve_decision, values[0], "rejected", "discord:" + str(message.author.id), note)
+                await message.reply("已记录用户否决：" + item["decision_id"])
+            else:
+                await message.reply("用法：!decision propose <内容> / confirm <ID> / reject <ID> <原因>")
+        except Exception as error:
+            print("DECISION COMMAND ERROR:", repr(error))
+            await message.reply("决定操作失败：" + type(error).__name__)
+        return
+
+    if not content.startswith(PREFIX):
+        return
+
+    task = content[len(PREFIX):].strip()
     if not task:
         await message.reply("请在 !task 后面输入任务内容。")
         return
@@ -43,14 +130,13 @@ async def on_message(message):
         report = result["final_report"]
         names = ", ".join(report["model_contributions"].keys())
         mode = str(report.get("mode", "unknown")).upper()
-
-        if mode == "MOCK":
-            mode_notice = "注意：目前为 MOCK 模式，不是真实 AI 分析。"
-        elif mode == "LIVE":
-            mode_notice = "注意：目前为 LIVE 模式，调用了真实 AI API。"
-        else:
-            mode_notice = "注意：执行模式为 " + mode + "，请检查报告确认。"
-
+        mode_notice = (
+            "注意：目前为 MOCK 模式，不是真实 AI 分析。"
+            if mode == "MOCK" else
+            "注意：目前为 LIVE 模式，调用了真实 AI API。"
+            if mode == "LIVE" else
+            "注意：执行模式为 " + mode + "，请检查报告确认。"
+        )
         summary = (
             "KIU ENGINE FINAL REPORT\n"
             "任务：" + task + "\n"
@@ -59,25 +145,17 @@ async def on_message(message):
             "完成阶段：" + str(result["stages_completed"]) + "/5\n"
             "模型记录：" + names + "\n"
             "最终批准：等待用户批准\n"
-            "报告：" + result["report_saved"] + "\n\n"
-            + mode_notice
+            "报告：" + result["report_saved"] + "\n\n" + mode_notice
         )
-
-        target = None
-        if message.guild:
-            target = discord.utils.get(
-                message.guild.text_channels,
-                name="final-report"
-            )
+        target = discord.utils.get(message.guild.text_channels, name="final-report") if message.guild else None
         if target is None:
             target = message.channel
-
         await target.send(summary[:1900])
         if target.id != message.channel.id:
             await message.reply("五阶段流程完成，报告已发送到 #final-report。")
     except Exception as error:
         print("TASK ERROR:", repr(error))
-        await message.reply("任务执行失败，请检查 Codespaces 终端错误记录。")
+        await message.reply("任务执行失败，未将失败任务标记为成功。请检查 Codespaces 终端错误记录。")
 
 
 if not TOKEN:
