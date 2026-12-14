@@ -123,7 +123,7 @@ class WorkflowV08Tests(unittest.TestCase):
             "results": {"synthesis": {"status": "not_run_mock", "mode": "mock"}},
         }]
         report = report_builder.build_report("test", stages)
-        self.assertEqual(report["report_version"], "0.9.0")
+        self.assertEqual(report["report_version"], "1.0.0")
         self.assertEqual(len(report["review_protocol"]), 1)
         self.assertEqual(report["review_protocol"][0]["rounds"][1]["round"], 2)
         self.assertEqual(len(report["model_contributions"]["ChatGPT"]), 2)

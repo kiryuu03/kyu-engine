@@ -4,13 +4,8 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 SYNTHESIS_ARRAY_FIELDS = (
-    "agreements",
-    "disagreements",
-    "evidence",
-    "risks",
-    "recommendations",
-    "execution_steps",
-    "unresolved_questions",
+    "agreements", "disagreements", "evidence", "risks",
+    "recommendations", "execution_steps", "unresolved_questions",
 )
 
 
@@ -48,10 +43,7 @@ def collect_stage_status(stages):
         items = _model_items(stage)
         raw_results = stage.get("results", [])
         if items:
-            successful = sum(
-                1 for item in items
-                if item.get("status") in ("success", "simulated")
-            )
+            successful = sum(1 for item in items if item.get("status") in ("success", "simulated"))
             failed = sum(1 for item in items if item.get("status") == "error")
             item = {
                 "stage": stage.get("stage"),
@@ -66,12 +58,11 @@ def collect_stage_status(stages):
                 item["review_rounds"] = stage["review_rounds"]
             output.append(item)
         elif isinstance(raw_results, dict) and raw_results.get("synthesis"):
-            synthesis_status = raw_results["synthesis"].get("status", "unknown")
             output.append({
                 "stage": stage.get("stage"),
                 "name": stage.get("name", "Final Report"),
                 "type": "coordinator_synthesis",
-                "status": synthesis_status,
+                "status": raw_results["synthesis"].get("status", "unknown"),
             })
         else:
             output.append({
@@ -142,7 +133,6 @@ def _parse_synthesis(stages):
         }
         if status != "success":
             return result
-
         raw = synthesis.get("response", "")
         try:
             if not isinstance(raw, str):
@@ -159,13 +149,9 @@ def _parse_synthesis(stages):
                 raise ValueError("Top-level synthesis JSON must be an object.")
             for field in SYNTHESIS_ARRAY_FIELDS:
                 if field not in parsed or not isinstance(parsed[field], list):
-                    result["validation_errors"].append(
-                        "Missing or non-array field: " + field
-                    )
+                    result["validation_errors"].append("Missing or non-array field: " + field)
             if parsed.get("approval_required") is not True:
-                result["validation_errors"].append(
-                    "approval_required must be true."
-                )
+                result["validation_errors"].append("approval_required must be true.")
             if result["validation_errors"]:
                 result["status"] = "invalid_structure"
             else:
@@ -173,9 +159,7 @@ def _parse_synthesis(stages):
                 result["status"] = "validated"
         except (ValueError, TypeError, json.JSONDecodeError) as error:
             result["status"] = "invalid_json"
-            result["validation_errors"].append(
-                type(error).__name__ + ": " + str(error)
-            )
+            result["validation_errors"].append(type(error).__name__ + ": " + str(error))
         return result
     return {
         "status": "missing",
@@ -186,7 +170,7 @@ def _parse_synthesis(stages):
     }
 
 
-def build_report(task, stages):
+def build_report(task, stages, project_memory=None):
     model_results = collect_model_results(stages)
     synthesis = _parse_synthesis(stages)
     semantic = synthesis.get("content") if synthesis.get("status") == "validated" else None
@@ -194,10 +178,7 @@ def build_report(task, stages):
     stage_status = collect_stage_status(stages)
     completed = sum(
         1 for item in stage_status
-        if item["status"] in (
-            "completed", "report_generated", "validated",
-            "not_run_mock", "disabled",
-        )
+        if item["status"] in ("completed", "report_generated", "validated", "not_run_mock", "disabled")
     )
 
     def semantic_section(key, unavailable_status, note):
@@ -215,50 +196,32 @@ def build_report(task, stages):
                 "rounds": rounds,
             })
 
+    memory = project_memory if isinstance(project_memory, dict) else {}
     report = {
-        "report_version": "0.9.0",
+        "report_version": "1.0.0",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
         "stages_completed": completed,
         "stage_details": stage_status,
         "review_protocol": review_protocol,
+        "project_memory": {
+            "available": memory.get("memory_available", False),
+            "execution_history": memory.get("history_metadata", {}),
+            "decisions": memory.get("decision_metadata", {}),
+            "warning": memory.get("warning"),
+        },
         "model_contributions": organize_model_contributions(model_results),
         "synthesis": synthesis,
-        "agreements": semantic_section(
-            "agreements", "not_generated",
-            "No semantic synthesis was generated; no agreement is inferred.",
-        ),
-        "disagreements": semantic_section(
-            "disagreements", "not_generated",
-            "No semantic synthesis was generated; disagreements are not erased.",
-        ),
-        "evidence": semantic_section(
-            "evidence", "not_verified",
-            "No external evidence verification was performed by this report builder.",
-        ),
-        "risks": semantic_section(
-            "risks", "not_generated",
-            "No semantic risk extraction was performed.",
-        ),
-        "recommendations": semantic_section(
-            "recommendations", "not_generated",
-            "No semantic recommendations were generated.",
-        ),
-        "execution_steps": semantic_section(
-            "execution_steps", "not_generated",
-            "No semantic execution plan was generated.",
-        ),
-        "unresolved_questions": (
-            semantic.get("unresolved_questions", [])
-            if semantic is not None else []
-        ),
+        "agreements": semantic_section("agreements", "not_generated", "No semantic synthesis was generated; no agreement is inferred."),
+        "disagreements": semantic_section("disagreements", "not_generated", "No semantic synthesis was generated; disagreements are not erased."),
+        "evidence": semantic_section("evidence", "not_verified", "No external evidence verification was performed by this report builder."),
+        "risks": semantic_section("risks", "not_generated", "No semantic risk extraction was performed."),
+        "recommendations": semantic_section("recommendations", "not_generated", "No semantic recommendations were generated."),
+        "execution_steps": semantic_section("execution_steps", "not_generated", "No semantic execution plan was generated."),
+        "unresolved_questions": semantic.get("unresolved_questions", []) if semantic is not None else [],
         "errors": extract_errors(model_results),
-        "approval": {
-            "required": True,
-            "status": "waiting_for_user",
-            "approved": False,
-        },
+        "approval": {"required": True, "status": "waiting_for_user", "approved": False},
         "quality_control": {
             "majority_vote_used_as_proof": False,
             "disagreements_preserved": True,
@@ -267,12 +230,13 @@ def build_report(task, stages):
             "automatic_user_approval": False,
             "semantic_content_requires_human_review": True,
             "review_rounds_are_sequential_not_simultaneous": True,
+            "decision_ledger_requires_explicit_user_action": True,
         },
         "notice": (
-            "Validated Stage 5 JSON means structurally valid model-generated "
-            "content only. It does not independently verify facts, evidence, "
-            "citations or recommendations. Stages 2 and 4 use two sequential "
-            "review rounds, not a simultaneous live group conversation. "
+            "Validated Stage 5 JSON means structurally valid model-generated content only. "
+            "It does not independently verify facts, evidence, citations or recommendations. "
+            "Stages 2 and 4 use two sequential review rounds, not a simultaneous live group "
+            "conversation. Decision proposals remain pending until an explicit owner action. "
             "User approval remains required."
         ),
     }
@@ -283,17 +247,15 @@ def save_report(report):
     report_dir = BASE / "reports"
     report_dir.mkdir(exist_ok=True)
     report_file = report_dir / "final_report.json"
-    report_file.write_text(
-        json.dumps(report, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    report_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     return report_file
 
 
 if __name__ == "__main__":
-    print("KIU FINAL REPORT BUILDER v0.9")
+    print("KIU FINAL REPORT BUILDER v1.0")
     print("Module loaded successfully.")
     print("Structured synthesis parsing: READY")
-    print("Two-round peer review tracking: READY\nPersistent project memory: READY")
+    print("Two-round peer review tracking: READY")
+    print("Persistent project and decision memory: READY")
     print("Evidence verification boundary: EXPLICIT")
     print("User approval protection: READY")

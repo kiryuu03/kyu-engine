@@ -12,8 +12,9 @@ def _read_memory(path):
     if not path.exists():
         return {
             "project": "Kiu Evolution Engine",
-            "version": "0.9.0",
+            "version": "1.0.0",
             "history": [],
+            "decisions": [],
             "confirmed_rules": [],
             "ai_roles": {},
             "important_principles": [],
@@ -23,6 +24,8 @@ def _read_memory(path):
         raise ValueError("Project memory root must be a JSON object.")
     if not isinstance(data.get("history", []), list):
         raise ValueError("Project memory history must be a list.")
+    if not isinstance(data.get("decisions", []), list):
+        raise ValueError("Project memory decisions must be a list.")
     return data
 
 
@@ -35,6 +38,7 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
             "warning": "Project memory could not be loaded.",
             "error": type(error).__name__,
             "history": [],
+            "decisions": [],
             "memory_available": False,
         }
 
@@ -48,6 +52,13 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
         "older_entries_omitted": max(0, len(history) - len(included)),
         "limit": history_limit,
     }
+    decisions = data.get("decisions", [])
+    result["decision_metadata"] = {
+        "available_entries": len(decisions),
+        "pending": sum(1 for item in decisions if item.get("status") == "pending"),
+        "confirmed": sum(1 for item in decisions if item.get("status") == "confirmed"),
+        "rejected": sum(1 for item in decisions if item.get("status") == "rejected"),
+    }
     result["memory_available"] = True
     return result
 
@@ -56,6 +67,8 @@ def append_task_record(task_record, memory_file=None):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     data = _read_memory(path)
+    data["version"] = "1.0.0"
+    data.setdefault("decisions", [])
     history = data.setdefault("history", [])
     if not isinstance(history, list):
         raise ValueError("Project memory history must be a list.")
