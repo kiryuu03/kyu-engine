@@ -12,7 +12,7 @@ def _read_memory(path):
     if not path.exists():
         return {
             "project": "Kiu Evolution Engine",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "history": [],
             "decisions": [],
             "confirmed_rules": [],
@@ -67,7 +67,7 @@ def append_task_record(task_record, memory_file=None):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
     data = _read_memory(path)
-    data["version"] = "1.0.0"
+    data["version"] = "1.1.0"
     data.setdefault("decisions", [])
     history = data.setdefault("history", [])
     if not isinstance(history, list):
