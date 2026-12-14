@@ -59,7 +59,7 @@ if __name__ == "__main__":
         json.dumps(result, ensure_ascii=False, indent=2),
         encoding="utf-8",
     )
-    print("KIU EVOLUTION ENGINE COORDINATOR v0.7")
+    print("KIU EVOLUTION ENGINE COORDINATOR v0.8")
     print("Task:", result["task"]["task"])
     print("Status:", result["status"])
     print("Mode:", result["mode"])
