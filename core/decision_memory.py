@@ -34,6 +34,7 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None)
         raise ValueError("Decision title cannot be empty.")
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
     data = _read_memory(path)
+    data["version"] = "1.0.0"
     decisions = data.setdefault("decisions", [])
     if not isinstance(decisions, list):
         raise ValueError("Project memory decisions must be a list.")
