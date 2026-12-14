@@ -5,9 +5,9 @@ from pathlib import Path
 from datetime import datetime, timezone
 
 try:
-    from .project_memory import DEFAULT_MEMORY_FILE, _read_memory
+    from .project_memory import DEFAULT_MEMORY_FILE, _read_memory, memory_transaction
 except ImportError:
-    from project_memory import DEFAULT_MEMORY_FILE, _read_memory
+    from project_memory import DEFAULT_MEMORY_FILE, _read_memory, memory_transaction
 
 
 def _now():
@@ -43,7 +43,11 @@ def list_decision_events(memory_file=None, limit=50):
     events = data.get("decision_events", [])
     if not isinstance(events, list):
         raise ValueError("Project memory decision_events must be a list.")
-    return events[-limit:] if limit else []
+    if limit is None:
+        return events
+    if limit <= 0:
+        return []
+    return events[-limit:]
 
 
 def list_decisions(memory_file=None, status=None):
@@ -62,28 +66,29 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None,
     if not title:
         raise ValueError("Decision title cannot be empty.")
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    data = _read_memory(path)
-    data["version"] = "1.1.0"
-    decisions = data.setdefault("decisions", [])
-    if not isinstance(decisions, list):
-        raise ValueError("Project memory decisions must be a list.")
-    now = _now()
-    record = {
-        "decision_id": "DEC-" + uuid.uuid4().hex[:12].upper(),
-        "title": title,
-        "rationale": str(rationale).strip(),
-        "source_task_id": source_task_id,
-        "status": "pending",
-        "approved": False,
-        "created_at": now,
-        "updated_at": now,
-        "actor": None,
-        "resolution_note": "Pending explicit user decision.",
-    }
-    decisions.append(record)
-    _append_event(data, "proposed", record, actor, record["resolution_note"])
-    _write_memory(path, data)
-    return record
+    with memory_transaction(path):
+        data = _read_memory(path)
+        data["version"] = "1.1.0"
+        decisions = data.setdefault("decisions", [])
+        if not isinstance(decisions, list):
+            raise ValueError("Project memory decisions must be a list.")
+        now = _now()
+        record = {
+            "decision_id": "DEC-" + uuid.uuid4().hex[:12].upper(),
+            "title": title,
+            "rationale": str(rationale).strip(),
+            "source_task_id": source_task_id,
+            "status": "pending",
+            "approved": False,
+            "created_at": now,
+            "updated_at": now,
+            "actor": None,
+            "resolution_note": "Pending explicit user decision.",
+        }
+        decisions.append(record)
+        _append_event(data, "proposed", record, actor, record["resolution_note"])
+        _write_memory(path, data)
+        return record
 
 
 def resolve_decision(decision_id, status, actor, note="", memory_file=None):
@@ -93,20 +98,23 @@ def resolve_decision(decision_id, status, actor, note="", memory_file=None):
     if not actor:
         raise ValueError("An explicit user actor is required.")
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    data = _read_memory(path)
-    decisions = data.setdefault("decisions", [])
-    for item in decisions:
-        if item.get("decision_id") == decision_id:
-            if item.get("status") != "pending":
-                raise ValueError("Only pending decisions can be resolved.")
-            item.update({
-                "status": status,
-                "approved": status == "confirmed",
-                "actor": actor,
-                "resolution_note": str(note).strip(),
-                "updated_at": _now(),
-            })
-            _append_event(data, status, item, actor, note)
-            _write_memory(path, data)
-            return item
+    with memory_transaction(path):
+        data = _read_memory(path)
+        decisions = data.setdefault("decisions", [])
+        if not isinstance(decisions, list):
+            raise ValueError("Project memory decisions must be a list.")
+        for item in decisions:
+            if item.get("decision_id") == decision_id:
+                if item.get("status") != "pending":
+                    raise ValueError("Only pending decisions can be resolved.")
+                item.update({
+                    "status": status,
+                    "approved": status == "confirmed",
+                    "actor": actor,
+                    "resolution_note": str(note).strip(),
+                    "updated_at": _now(),
+                })
+                _append_event(data, status, item, actor, note)
+                _write_memory(path, data)
+                return item
     raise KeyError("Decision not found: " + str(decision_id))
