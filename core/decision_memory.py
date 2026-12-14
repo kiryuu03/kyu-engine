@@ -10,11 +10,40 @@ except ImportError:
     from project_memory import DEFAULT_MEMORY_FILE, _read_memory
 
 
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
 def _write_memory(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, path)
+
+
+def _append_event(data, event_type, decision, actor, note=""):
+    events = data.setdefault("decision_events", [])
+    if not isinstance(events, list):
+        raise ValueError("Project memory decision_events must be a list.")
+    events.append({
+        "event_id": "DEVT-" + uuid.uuid4().hex[:12].upper(),
+        "event_type": event_type,
+        "decision_id": decision["decision_id"],
+        "title": decision["title"],
+        "status": decision["status"],
+        "actor": str(actor).strip() if actor else None,
+        "note": str(note).strip(),
+        "occurred_at": _now(),
+    })
+
+
+def list_decision_events(memory_file=None, limit=50):
+    path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
+    data = _read_memory(path)
+    events = data.get("decision_events", [])
+    if not isinstance(events, list):
+        raise ValueError("Project memory decision_events must be a list.")
+    return events[-limit:] if limit else []
 
 
 def list_decisions(memory_file=None, status=None):
@@ -28,16 +57,17 @@ def list_decisions(memory_file=None, status=None):
     return decisions
 
 
-def propose_decision(title, rationale="", source_task_id=None, memory_file=None):
+def propose_decision(title, rationale="", source_task_id=None, memory_file=None, actor=None):
     title = str(title).strip()
     if not title:
         raise ValueError("Decision title cannot be empty.")
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
     data = _read_memory(path)
-    data["version"] = "1.0.0"
+    data["version"] = "1.1.0"
     decisions = data.setdefault("decisions", [])
     if not isinstance(decisions, list):
         raise ValueError("Project memory decisions must be a list.")
+    now = _now()
     record = {
         "decision_id": "DEC-" + uuid.uuid4().hex[:12].upper(),
         "title": title,
@@ -45,12 +75,13 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None)
         "source_task_id": source_task_id,
         "status": "pending",
         "approved": False,
-        "created_at": datetime.now(timezone.utc).isoformat(),
-        "updated_at": datetime.now(timezone.utc).isoformat(),
+        "created_at": now,
+        "updated_at": now,
         "actor": None,
         "resolution_note": "Pending explicit user decision.",
     }
     decisions.append(record)
+    _append_event(data, "proposed", record, actor, record["resolution_note"])
     _write_memory(path, data)
     return record
 
@@ -73,8 +104,9 @@ def resolve_decision(decision_id, status, actor, note="", memory_file=None):
                 "approved": status == "confirmed",
                 "actor": actor,
                 "resolution_note": str(note).strip(),
-                "updated_at": datetime.now(timezone.utc).isoformat(),
+                "updated_at": _now(),
             })
+            _append_event(data, status, item, actor, note)
             _write_memory(path, data)
             return item
     raise KeyError("Decision not found: " + str(decision_id))
