@@ -1,6 +1,6 @@
 {
   "workflow_name": "Kiu Evolution Engine Collaboration",
-  "version": "0.9.0",
+  "version": "1.0.0",
   "stages": [
     {
       "id": 1,
@@ -41,7 +41,13 @@
       "rule": "Produce a structured report containing agreements, disagreements, evidence status, risks, recommendations, execution steps and unresolved questions. User approval remains required."
     }
   ],
+  "memory": {
+    "execution_history": "Read-only context for prior task executions; never treat a completed task as an approved decision.",
+    "decision_ledger": "Pending, confirmed and rejected decisions are stored separately. Only an explicit owner action can confirm or reject a pending decision.",
+    "discord_commands": ["!memory", "!decisions", "!decision propose <text>", "!decision confirm <ID>", "!decision reject <ID> <reason>"]
+  },
   "final_approval": "User must approve important project decisions.",
   "majority_vote": false,
-  "preserve_disagreements": true
+  "preserve_disagreements": true,
+  "default_mode": "mock"
 }
