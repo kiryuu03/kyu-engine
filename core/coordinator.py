@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -25,17 +26,43 @@ def load_memory():
 def prepare_task(task):
     memory = load_memory()
     record = create_task(task)
-    workflow_results = run_workflow(task)
-    final_report = build_report(task, workflow_results)
+    try:
+        workflow_results = run_workflow(task)
+        final_report = build_report(task, workflow_results, project_memory=memory)
+        status = "completed_with_errors" if final_report.get("errors") else "completed"
+        stage = 5
+    except Exception as error:
+        status = "failed"
+        stage = 0
+        final_report = {
+            "report_version": "1.0.0",
+            "task": task,
+            "mode": os.getenv("KIU_MODE", "mock").strip().lower(),
+            "stages_completed": 0,
+            "model_contributions": {},
+            "errors": [{
+                "model": "Coordinator",
+                "stage": 0,
+                "error": type(error).__name__ + ": " + str(error),
+            }],
+            "approval": {"required": True, "status": "waiting_for_user", "approved": False},
+            "project_memory": {
+                "available": memory.get("memory_available", False),
+                "warning": memory.get("warning"),
+            },
+            "quality_control": {
+                "automatic_user_approval": False,
+                "decision_ledger_requires_explicit_user_action": True,
+            },
+        }
     report_file = save_report(final_report)
-    status = "completed_with_errors" if final_report.get("errors") else "completed"
-    update_task(record["task_id"], status=status, stage=5)
+    update_task(record["task_id"], status=status, stage=stage)
     append_task_record({
         "task_id": record["task_id"],
         "task": task,
         "status": status,
         "mode": final_report.get("mode", "unknown"),
-        "report_version": final_report.get("report_version", "unknown"),
+        "report_version": final_report.get("report_version", "1.0.0"),
         "report_path": str(report_file),
         "models": list(final_report.get("model_contributions", {}).keys()),
     })
@@ -60,7 +87,7 @@ if __name__ == "__main__":
     output_file = BASE / "reports" / "latest_coordinator.json"
     output_file.parent.mkdir(exist_ok=True)
     output_file.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("KIU EVOLUTION ENGINE COORDINATOR v0.9")
+    print("KIU EVOLUTION ENGINE COORDINATOR v1.0")
     print("Task:", result["task"]["task"])
     print("Status:", result["status"])
     print("Mode:", result["mode"])
