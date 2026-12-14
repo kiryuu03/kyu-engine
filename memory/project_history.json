@@ -1,27 +1,26 @@
-
 {
   "project": "Kiu Evolution Engine",
-    "version": "0.1.0",
-      "history": [],
-        "confirmed_rules": [
-            {
-                  "id": "RULE_001",
-                        "priority": "HIGHEST",
-                              "rule": "Every AI must review all accessible project history before responding."
-                                  }
-                                    ],
-                                      "ai_roles": {
-                                          "ChatGPT": "Planning, coordination and analysis",
-                                              "Gemini": "Strategy, creativity and research",
-                                                  "Claude": "Independent review, criticism and risk analysis"
-                                                    },
-                                                      "important_principles": [
-                                                          "Do not ignore confirmed decisions.",
-                                                              "Do not repeat rejected ideas without new evidence.",
-                                                                  "Preserve disagreements between AI models.",
-                                                                      "Do not treat majority agreement as proof of correctness.",
-                                                                          "Never pretend to have accessed unavailable history."
-                                                                            ]
-                                                                            }
-
-
+  "version": "0.9.0",
+  "history": [],
+  "confirmed_rules": [
+    {
+      "id": "RULE_001",
+      "priority": "HIGHEST",
+      "rule": "Every AI must review all accessible project history before responding. Shared project memory is the common source; inaccessible private model histories must never be claimed as reviewed."
+    }
+  ],
+  "ai_roles": {
+    "ChatGPT": "Planning, coordination and analysis",
+    "Gemini": "Strategy, creativity and research",
+    "Claude": "Independent review, criticism and risk analysis"
+  },
+  "important_principles": [
+    "Do not ignore confirmed decisions.",
+    "Do not repeat rejected ideas without new evidence.",
+    "Preserve disagreements between AI models.",
+    "Do not treat majority agreement as proof of correctness.",
+    "Never pretend to have accessed unavailable history.",
+    "Task execution records are not approved decisions.",
+    "Important decisions require explicit user approval."
+  ]
+}
