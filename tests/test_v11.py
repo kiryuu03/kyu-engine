@@ -12,7 +12,7 @@ from core.decision_memory import (
     propose_decision,
     resolve_decision,
 )
-from core.project_memory import append_task_record
+from core.project_memory import append_task_record, memory_transaction
 
 
 def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker):
@@ -181,6 +181,27 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(len(data["decisions"]), expected)
         self.assertEqual(len(data["decision_events"]), expected)
         self.assertEqual(len(data["history"]), expected)
+
+    def test_memory_transaction_can_be_nested_for_same_path(self):
+        with memory_transaction(self.memory_file):
+            with memory_transaction(self.memory_file):
+                with memory_transaction(self.memory_file):
+                    pass
+
+    def test_memory_transaction_uses_same_lock_for_symlink_alias(self):
+        self.memory_file.write_text(
+            json.dumps({"history": [], "decisions": [], "decision_events": []}),
+            encoding="utf-8",
+        )
+        alias = self.memory_file.with_name("project_history_alias.json")
+        try:
+            alias.symlink_to(self.memory_file)
+        except (NotImplementedError, OSError):
+            self.skipTest("Symlinks are unavailable in this environment.")
+
+        with memory_transaction(self.memory_file):
+            with memory_transaction(alias):
+                pass
 
 
 if __name__ == "__main__":
