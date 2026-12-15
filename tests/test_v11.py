@@ -56,6 +56,33 @@ class DecisionAuditV11Tests(unittest.TestCase):
             resolve_decision(item["decision_id"], "confirmed", "owner", memory_file=self.memory_file)
         self.assertEqual(list_decision_events(self.memory_file), before)
 
+    def test_invalid_actor_does_not_resolve_decision_or_add_event(self):
+        for invalid_actor in (None, "", "   "):
+            with self.subTest(actor=invalid_actor):
+                item = propose_decision(
+                    "Actor validation",
+                    actor="owner",
+                    memory_file=self.memory_file,
+                )
+                before_events = list_decision_events(self.memory_file)
+
+                with self.assertRaises(ValueError):
+                    resolve_decision(
+                        item["decision_id"],
+                        "confirmed",
+                        invalid_actor,
+                        memory_file=self.memory_file,
+                    )
+
+                current = next(
+                    decision
+                    for decision in list_decisions(self.memory_file)
+                    if decision["decision_id"] == item["decision_id"]
+                )
+                self.assertEqual(current["status"], "pending")
+                self.assertFalse(current["approved"])
+                self.assertEqual(list_decision_events(self.memory_file), before_events)
+
     def test_audit_limit_returns_latest_events(self):
         for index in range(4):
             propose_decision("Decision " + str(index), actor="owner", memory_file=self.memory_file)
