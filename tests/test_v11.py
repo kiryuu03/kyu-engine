@@ -1,5 +1,7 @@
 import json
+import multiprocessing
 import tempfile
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -11,6 +13,23 @@ from core.decision_memory import (
     resolve_decision,
 )
 from core.project_memory import append_task_record
+
+
+def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker):
+    for item_index in range(writes_per_worker):
+        unique_id = f"{worker_index}-{item_index}"
+        propose_decision(
+            "Multiprocess decision " + unique_id,
+            actor="multiprocess-test",
+            memory_file=memory_file,
+        )
+        append_task_record(
+            {
+                "task_id": "MULTIPROCESS-TASK-" + unique_id,
+                "task": "Multiprocess task " + unique_id,
+            },
+            memory_file=memory_file,
+        )
 
 
 class DecisionAuditV11Tests(unittest.TestCase):
@@ -124,6 +143,44 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(len(data["decisions"]), decision_count)
         self.assertEqual(len(data["decision_events"]), decision_count)
         self.assertEqual(len(data["history"]), history_count)
+
+    def test_multiprocess_decision_and_history_writes_are_not_lost(self):
+        worker_count = 6
+        writes_per_worker = 4
+        context = multiprocessing.get_context("spawn")
+        processes = [
+            context.Process(
+                target=_multiprocess_memory_writer,
+                args=(str(self.memory_file), worker_index, writes_per_worker),
+            )
+            for worker_index in range(worker_count)
+        ]
+
+        for process in processes:
+            process.start()
+
+        deadline = time.monotonic() + 30
+        for process in processes:
+            process.join(max(0, deadline - time.monotonic()))
+
+        still_running = [process for process in processes if process.is_alive()]
+        for process in still_running:
+            process.terminate()
+        for process in still_running:
+            process.join()
+
+        self.assertFalse(still_running, "Multiprocess memory writes timed out.")
+        self.assertEqual(
+            [process.exitcode for process in processes],
+            [0] * worker_count,
+            "A multiprocess writer exited with an error.",
+        )
+
+        data = json.loads(self.memory_file.read_text(encoding="utf-8"))
+        expected = worker_count * writes_per_worker
+        self.assertEqual(len(data["decisions"]), expected)
+        self.assertEqual(len(data["decision_events"]), expected)
+        self.assertEqual(len(data["history"]), expected)
 
 
 if __name__ == "__main__":
