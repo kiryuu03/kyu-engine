@@ -11,6 +11,10 @@ __pycache__/
 .venv/
 venv/
 
+# Runtime lock and temporary files
+*.lock
+*.tmp
+
 # Local data and generated reports
 reports/*
 tasks/*
