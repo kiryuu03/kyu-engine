@@ -11,36 +11,57 @@ DEFAULT_HISTORY_LIMIT = 50
 
 _LOCKS_GUARD = threading.Lock()
 _PATH_LOCKS = {}
+_TRANSACTION_STATE = threading.local()
 
 
 def _thread_lock_for(path):
-    key = str(path.resolve())
+    key = str(Path(path).resolve())
     with _LOCKS_GUARD:
         return _PATH_LOCKS.setdefault(key, threading.RLock())
 
 
 @contextmanager
 def memory_transaction(path):
-    """Serialize read-modify-write operations for one memory file.
+    """Serialize read-modify-write operations for one canonical memory path.
 
-    Uses a per-path thread lock and an OS file lock where fcntl is available.
-    The fallback remains thread-safe on platforms without fcntl.
+    Uses a per-path reentrant thread lock and a process-wide OS file lock where
+    fcntl is available. Nested transactions in the same thread reuse the outer
+    file lock instead of opening and flocking a second file descriptor.
     """
-    path = Path(path)
+    path = Path(path).resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
+    key = str(path)
     thread_lock = _thread_lock_for(path)
+
     with thread_lock:
+        active = getattr(_TRANSACTION_STATE, "active", None)
+        if active is None:
+            active = {}
+            _TRANSACTION_STATE.active = active
+
+        if key in active:
+            active[key] += 1
+            try:
+                yield
+            finally:
+                active[key] -= 1
+            return
+
         lock_path = path.with_suffix(path.suffix + ".lock")
         with lock_path.open("a+", encoding="utf-8") as lock_file:
             try:
                 import fcntl
             except ImportError:
                 fcntl = None
+
             if fcntl is not None:
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+
+            active[key] = 1
             try:
                 yield
             finally:
+                active.pop(key, None)
                 if fcntl is not None:
                     fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
