@@ -94,6 +94,8 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None,
 def resolve_decision(decision_id, status, actor, note="", memory_file=None):
     if status not in ("confirmed", "rejected"):
         raise ValueError("Decision status must be confirmed or rejected.")
+    if actor is None:
+        raise ValueError("An explicit user actor is required.")
     actor = str(actor).strip()
     if not actor:
         raise ValueError("An explicit user actor is required.")
