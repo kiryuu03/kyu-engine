@@ -164,8 +164,8 @@ async def on_message(message):
             return
         _IN_FLIGHT.add(task_key)
 
-    await message.reply("任务已接收，正在执行五阶段流程……")
     try:
+        await message.reply("任务已接收，正在执行五阶段流程……")
         result = await asyncio.to_thread(prepare_task, task)
         report = result["final_report"]
         names = ", ".join(report["model_contributions"].keys())
@@ -177,12 +177,27 @@ async def on_message(message):
             if mode == "LIVE" else
             "注意：执行模式为 " + mode + "，请检查报告确认。"
         )
+        synthesis_status = str(result.get("semantic_synthesis_status", report.get("semantic_synthesis_status", "unknown")))
+        synthesis_labels = {
+            "not_run_mock": "未运行（MOCK）",
+            "disabled": "已停用",
+            "validated": "结构验证通过（不代表事实已验证）",
+            "invalid_structure": "结构无效",
+            "invalid_json": "JSON 无效",
+            "missing": "未提供",
+            "not_run": "未运行",
+        }
+        synthesis_display = synthesis_labels.get(synthesis_status, synthesis_status)
+        model_done = result.get("model_stages_completed", result["stages_completed"])
+        model_total = result.get("model_stages_total", 0)
         summary = (
             "KIU ENGINE FINAL REPORT\n"
             "任务：" + task + "\n"
             "状态：" + result["status"] + "\n"
             "模式：" + mode + "\n"
-            "完成阶段：" + str(result["stages_completed"]) + "/5\n"
+            "模型阶段：" + str(model_done) + "/" + str(model_total) + "\n"
+            "报告生成：是\n"
+            "语义综合：" + synthesis_display + "\n"
             "模型记录：" + names + "\n"
             "最终批准：等待用户批准\n"
             "报告：" + result["report_saved"] + "\n\n" + mode_notice
