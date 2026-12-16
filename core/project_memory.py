@@ -1,5 +1,6 @@
 import json
 import os
+import stat
 import tempfile
 import threading
 from contextlib import contextmanager
@@ -30,12 +31,15 @@ def _atomic_write_json(path, data):
     path = _canonical_memory_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    existing_mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else None
     fd, temporary_name = tempfile.mkstemp(
         prefix="." + path.name + ".",
         suffix=".tmp",
         dir=str(path.parent),
     )
     temporary = Path(temporary_name)
+    if existing_mode is not None:
+        os.chmod(temporary, existing_mode)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(payload)
@@ -63,8 +67,9 @@ def _atomic_write_json(path, data):
 def memory_transaction(path):
     """Serialize read-modify-write operations for one canonical memory path.
 
-    Uses a per-path reentrant thread lock and a process-wide OS file lock using fcntl on POSIX or msvcrt on Windows. Nested transactions in the same thread reuse the outer
-    file lock instead of opening and flocking a second file descriptor.
+    Uses a per-path reentrant thread lock and a process-wide OS file lock using fcntl on POSIX or msvcrt on Windows.
+    Nested transactions for the same canonical path in one thread fail fast:
+    they do not provide isolation, independent commit, or rollback semantics.
     """
     path = _canonical_memory_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,12 +83,9 @@ def memory_transaction(path):
             _TRANSACTION_STATE.active = active
 
         if key in active:
-            active[key] += 1
-            try:
-                yield path
-            finally:
-                active[key] -= 1
-            return
+            raise RuntimeError(
+                "Nested memory transactions for the same path are not supported."
+            )
 
         lock_path = path.with_suffix(path.suffix + ".lock")
         with lock_path.open("a+", encoding="utf-8") as lock_file:
@@ -157,9 +159,9 @@ def _read_memory(path):
 
 def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
+    if history_limit is None or isinstance(history_limit, bool) or not isinstance(history_limit, int) or history_limit < 0:
+        raise ValueError("history_limit must be a non-negative integer.")
     try:
-        if history_limit is None or isinstance(history_limit, bool) or not isinstance(history_limit, int) or history_limit < 0:
-            raise ValueError("history_limit must be a non-negative integer.")
         data = _read_memory(path)
     except (OSError, json.JSONDecodeError, ValueError) as error:
         return {
