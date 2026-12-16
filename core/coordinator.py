@@ -95,7 +95,7 @@ def prepare_task(task):
             "task": task,
             "status": status,
             "mode": final_report.get("mode", "unknown"),
-            "report_version": final_report.get("report_version", "1.0.0"),
+            "report_version": final_report.get("report_version", REPORT_VERSION),
             "report_path": str(report_file) if report_file else None,
             "models": list(final_report.get("model_contributions", {}).keys()),
         })
