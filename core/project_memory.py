@@ -1,5 +1,6 @@
 import json
 import os
+import tempfile
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -14,10 +15,48 @@ _PATH_LOCKS = {}
 _TRANSACTION_STATE = threading.local()
 
 
+def _canonical_memory_path(path):
+    return Path(path).expanduser().resolve()
+
+
 def _thread_lock_for(path):
-    key = str(Path(path).resolve())
+    key = str(_canonical_memory_path(path))
     with _LOCKS_GUARD:
         return _PATH_LOCKS.setdefault(key, threading.RLock())
+
+
+def _atomic_write_json(path, data):
+    """Atomically replace a JSON file using a unique temp file beside it."""
+    path = _canonical_memory_path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+    fd, temporary_name = tempfile.mkstemp(
+        prefix="." + path.name + ".",
+        suffix=".tmp",
+        dir=str(path.parent),
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+        if os.name == "posix":
+            try:
+                directory_fd = os.open(str(path.parent), os.O_RDONLY)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
+            except OSError:
+                # Directory fsync is not supported by every POSIX filesystem.
+                pass
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
 
 
 @contextmanager
@@ -28,7 +67,7 @@ def memory_transaction(path):
     fcntl is available. Nested transactions in the same thread reuse the outer
     file lock instead of opening and flocking a second file descriptor.
     """
-    path = Path(path).resolve()
+    path = _canonical_memory_path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     key = str(path)
     thread_lock = _thread_lock_for(path)
@@ -42,28 +81,52 @@ def memory_transaction(path):
         if key in active:
             active[key] += 1
             try:
-                yield
+                yield path
             finally:
                 active[key] -= 1
             return
 
         lock_path = path.with_suffix(path.suffix + ".lock")
         with lock_path.open("a+", encoding="utf-8") as lock_file:
-            try:
-                import fcntl
-            except ImportError:
-                fcntl = None
-
-            if fcntl is not None:
+            lock_backend = None
+            if os.name == "posix":
+                try:
+                    import fcntl
+                except ImportError as error:
+                    raise RuntimeError(
+                        "Safe multiprocess memory locking requires fcntl on this platform."
+                    ) from error
                 fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+                lock_backend = ("fcntl", fcntl)
+            elif os.name == "nt":
+                try:
+                    import msvcrt
+                except ImportError as error:
+                    raise RuntimeError(
+                        "Safe multiprocess memory locking requires msvcrt on Windows."
+                    ) from error
+                lock_file.seek(0, os.SEEK_END)
+                if lock_file.tell() == 0:
+                    lock_file.write("\0")
+                    lock_file.flush()
+                lock_file.seek(0)
+                msvcrt.locking(lock_file.fileno(), msvcrt.LK_LOCK, 1)
+                lock_backend = ("msvcrt", msvcrt)
+            else:
+                raise RuntimeError(
+                    "Safe multiprocess memory locking is unsupported on this platform."
+                )
 
             active[key] = 1
             try:
-                yield
+                yield path
             finally:
                 active.pop(key, None)
-                if fcntl is not None:
-                    fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                if lock_backend[0] == "fcntl":
+                    lock_backend[1].flock(lock_file.fileno(), lock_backend[1].LOCK_UN)
+                else:
+                    lock_file.seek(0)
+                    lock_backend[1].locking(lock_file.fileno(), lock_backend[1].LK_UNLCK, 1)
 
 
 def _read_memory(path):
@@ -84,12 +147,20 @@ def _read_memory(path):
         raise ValueError("Project memory history must be a list.")
     if not isinstance(data.get("decisions", []), list):
         raise ValueError("Project memory decisions must be a list.")
+    for field in ("history", "decisions", "decision_events"):
+        values = data.get(field, [])
+        if not isinstance(values, list):
+            raise ValueError("Project memory " + field + " must be a list.")
+        if any(not isinstance(item, dict) for item in values):
+            raise ValueError("Every project memory " + field + " entry must be an object.")
     return data
 
 
 def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
     try:
+        if history_limit is None or isinstance(history_limit, bool) or not isinstance(history_limit, int) or history_limit < 0:
+            raise ValueError("history_limit must be a non-negative integer.")
         data = _read_memory(path)
     except (OSError, json.JSONDecodeError, ValueError) as error:
         return {
@@ -101,7 +172,7 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
         }
 
     history = data.get("history", [])
-    included = history[-history_limit:] if history_limit else []
+    included = history[-history_limit:] if history_limit > 0 else []
     result = dict(data)
     result["history"] = included
     result["history_metadata"] = {
@@ -123,7 +194,7 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
 
 def append_task_record(task_record, memory_file=None):
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    with memory_transaction(path):
+    with memory_transaction(path) as path:
         data = _read_memory(path)
         data["version"] = "1.1.0"
         data.setdefault("decisions", [])
@@ -153,10 +224,5 @@ def append_task_record(task_record, memory_file=None):
         }
         history.append(record)
 
-        temporary = path.with_suffix(path.suffix + ".tmp")
-        temporary.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(temporary, path)
+        _atomic_write_json(path, data)
         return record
