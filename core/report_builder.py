@@ -215,7 +215,7 @@ def build_report(task, stages, project_memory=None):
 
     memory = project_memory if isinstance(project_memory, dict) else {}
     report = {
-        "report_version": "1.0.0",
+        "report_version": "1.1.1",
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
