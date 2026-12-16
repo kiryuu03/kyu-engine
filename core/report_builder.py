@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
+REPORT_VERSION = "1.1.1"
 SYNTHESIS_ARRAY_FIELDS = (
     "agreements", "disagreements", "evidence", "risks",
     "recommendations", "execution_steps", "unresolved_questions",
@@ -215,7 +216,7 @@ def build_report(task, stages, project_memory=None):
 
     memory = project_memory if isinstance(project_memory, dict) else {}
     report = {
-        "report_version": "1.1.1",
+        "report_version": REPORT_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
