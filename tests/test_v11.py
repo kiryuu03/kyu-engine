@@ -1,5 +1,7 @@
 import json
 import multiprocessing
+import os
+import stat
 import tempfile
 import threading
 import time
@@ -8,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from core import coordinator
 from core.decision_memory import (
     list_decision_events,
     list_decisions,
@@ -19,7 +22,7 @@ from core.project_memory import (
     load_project_memory,
     memory_transaction,
 )
-from core.report_builder import build_report, save_report
+from core.report_builder import REPORT_VERSION, build_report, save_report
 
 
 def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker, barrier):
@@ -40,12 +43,17 @@ def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker, ba
         )
 
 
-def _transaction_waiter(memory_file, entered, release=None):
+def _transaction_waiter(
+    memory_file, entered, release=None, attempting=None, start_attempt=None
+):
+    if attempting is not None:
+        attempting.set()
+    if start_attempt is not None and not start_attempt.wait(10):
+        raise TimeoutError("Timed out waiting for permission to attempt the lock.")
     with memory_transaction(memory_file):
         entered.set()
-        if release is not None:
-            if not release.wait(10):
-                raise TimeoutError("Timed out waiting to release memory transaction.")
+        if release is not None and not release.wait(10):
+            raise TimeoutError("Timed out waiting to release memory transaction.")
 
 
 def _try_resolve(memory_file, decision_id, status):
@@ -228,18 +236,19 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(len(data["decision_events"]), expected)
         self.assertEqual(len(data["history"]), expected)
 
-    def test_memory_transaction_can_be_nested_without_deadlock(self):
-        completed = threading.Event()
-
-        def nested():
-            with memory_transaction(self.memory_file):
+    def test_memory_transaction_rejects_nesting_and_releases_outer_lock(self):
+        with memory_transaction(self.memory_file):
+            with self.assertRaisesRegex(RuntimeError, "Nested memory transactions"):
                 with memory_transaction(self.memory_file):
-                    with memory_transaction(self.memory_file):
-                        completed.set()
-
-        worker = threading.Thread(target=nested, daemon=True)
+                    self.fail("Nested transaction unexpectedly entered.")
+        acquired = threading.Event()
+        worker = threading.Thread(
+            target=lambda: _transaction_waiter(self.memory_file, acquired),
+            daemon=True,
+        )
         worker.start()
-        self.assertTrue(completed.wait(2), "Nested transaction deadlocked.")
+        self.assertTrue(acquired.wait(3), "Outer lock was not released after nested rejection.")
+        worker.join(timeout=1)
 
     def _create_symlink(self):
         self.memory_file.write_text(
@@ -275,12 +284,16 @@ class DecisionAuditV11Tests(unittest.TestCase):
         context = multiprocessing.get_context("spawn")
         entered = context.Event()
         release = context.Event()
+        attempting = context.Event()
+        start_attempt = context.Event()
         process = context.Process(
             target=_transaction_waiter,
-            args=(str(alias), entered, release),
+            args=(str(alias), entered, release, attempting, start_attempt),
         )
         with memory_transaction(self.memory_file):
             process.start()
+            self.assertTrue(attempting.wait(10), "Separate process did not reach the lock-attempt barrier.")
+            start_attempt.set()
             self.assertFalse(entered.wait(0.75), "Separate process bypassed the canonical file lock.")
         try:
             self.assertTrue(entered.wait(5), "Separate process did not acquire lock after release.")
@@ -291,6 +304,19 @@ class DecisionAuditV11Tests(unittest.TestCase):
                 process.terminate()
                 process.join()
         self.assertEqual(process.exitcode, 0)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX file mode semantics are required.")
+    def test_atomic_memory_write_preserves_existing_file_permissions(self):
+        self.memory_file.write_text(
+            json.dumps({"history": [], "decisions": [], "decision_events": []}),
+            encoding="utf-8",
+        )
+        self.memory_file.chmod(0o644)
+        append_task_record(
+            {"task_id": "MODE-TASK", "task": "Preserve permissions"},
+            memory_file=self.memory_file,
+        )
+        self.assertEqual(stat.S_IMODE(self.memory_file.stat().st_mode), 0o644)
 
     def test_write_through_symlink_preserves_alias_and_updates_target(self):
         alias = self._create_symlink()
@@ -307,9 +333,8 @@ class DecisionAuditV11Tests(unittest.TestCase):
     def test_history_limit_validation_and_malformed_entries(self):
         for invalid_limit in (None, -1, True, 1.5, "5"):
             with self.subTest(limit=invalid_limit):
-                result = load_project_memory(self.memory_file, history_limit=invalid_limit)
-                self.assertFalse(result["memory_available"])
-                self.assertEqual(result["error"], "ValueError")
+                with self.assertRaisesRegex(ValueError, "history_limit"):
+                    load_project_memory(self.memory_file, history_limit=invalid_limit)
 
         for collection in ("history", "decisions", "decision_events"):
             self.memory_file.write_text(
@@ -331,6 +356,42 @@ class DecisionAuditV11Tests(unittest.TestCase):
             len(load_project_memory(self.memory_file, history_limit=2)["history"]),
             2,
         )
+
+
+
+class CoordinatorPostProcessingTests(unittest.TestCase):
+    def test_memory_append_failure_does_not_turn_completed_work_into_total_failure(self):
+        task_record = {"task_id": "POSTPROCESS-TASK", "task": "Test isolated post-processing"}
+        report = {
+            "report_version": REPORT_VERSION,
+            "mode": "mock",
+            "errors": [],
+            "model_contributions": {},
+        }
+        report_path = Path("reports/final_report_POSTPROCESS-TASK.json")
+        with (
+            patch.object(coordinator, "load_memory", return_value={"memory_available": True}),
+            patch.object(coordinator, "create_task", return_value=task_record),
+            patch.object(coordinator, "run_workflow", return_value=[]),
+            patch.object(coordinator, "build_report", return_value=report),
+            patch.object(coordinator, "save_report", return_value=report_path) as save_report_mock,
+            patch.object(coordinator, "update_task") as update_task_mock,
+            patch.object(
+                coordinator,
+                "append_task_record",
+                side_effect=ValueError("Malformed project memory entry."),
+            ),
+            patch.object(coordinator, "get_all_stages", return_value=[]),
+        ):
+            result = coordinator.prepare_task("Test isolated post-processing")
+
+        self.assertEqual(result["status"], "completed_with_errors")
+        self.assertEqual(result["report_saved"], str(report_path))
+        self.assertTrue(result["final_report"]["final_report_generated"])
+        self.assertEqual(len(result["final_report"]["post_processing_errors"]), 1)
+        self.assertIn("Malformed project memory entry", result["final_report"]["post_processing_errors"][0]["error"])
+        self.assertGreaterEqual(save_report_mock.call_count, 2)
+        self.assertEqual(update_task_mock.call_args_list[-1].kwargs["status"], "completed_with_errors")
 
 
 class ReportBuilderV111Tests(unittest.TestCase):
