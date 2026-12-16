@@ -63,8 +63,7 @@ def _atomic_write_json(path, data):
 def memory_transaction(path):
     """Serialize read-modify-write operations for one canonical memory path.
 
-    Uses a per-path reentrant thread lock and a process-wide OS file lock where
-    fcntl is available. Nested transactions in the same thread reuse the outer
+    Uses a per-path reentrant thread lock and a process-wide OS file lock using fcntl on POSIX or msvcrt on Windows. Nested transactions in the same thread reuse the outer
     file lock instead of opening and flocking a second file descriptor.
     """
     path = _canonical_memory_path(path)
