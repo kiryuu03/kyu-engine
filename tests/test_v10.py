@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 
 from core.decision_memory import list_decisions, propose_decision, resolve_decision
+from core import report_builder
 
 
 class DecisionMemoryV10Tests(unittest.TestCase):
@@ -71,7 +72,7 @@ class DecisionMemoryV10Tests(unittest.TestCase):
             "decision_metadata": {"available_entries": 2, "pending": 1, "confirmed": 1, "rejected": 0},
         }
         report = build_report("test", [], project_memory=memory)
-        self.assertEqual(report["report_version"], "1.0.0")
+        self.assertEqual(report["report_version"], report_builder.REPORT_VERSION)
         self.assertEqual(report["project_memory"]["decisions"]["pending"], 1)
         self.assertFalse(report["approval"]["approved"])
 
