@@ -364,6 +364,7 @@ class CoordinatorPostProcessingTests(unittest.TestCase):
         task_record = {"task_id": "POSTPROCESS-TASK", "task": "Test isolated post-processing"}
         report = {
             "report_version": REPORT_VERSION,
+            "final_report_generated": True,
             "mode": "mock",
             "errors": [],
             "model_contributions": {},
