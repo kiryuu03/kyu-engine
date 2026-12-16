@@ -61,18 +61,93 @@ def prepare_task(task):
                 "decision_ledger_requires_explicit_user_action": True,
             },
         }
-    final_report["task_id"] = record["task_id"]
-    report_file = save_report(final_report, record["task_id"])
-    update_task(record["task_id"], status=status, stage=stage)
-    append_task_record({
-        "task_id": record["task_id"],
-        "task": task,
-        "status": status,
-        "mode": final_report.get("mode", "unknown"),
-        "report_version": final_report.get("report_version", "1.0.0"),
-        "report_path": str(report_file),
-        "models": list(final_report.get("model_contributions", {}).keys()),
-    })
+
+    task_id = record["task_id"]
+    final_report["task_id"] = task_id
+    if not isinstance(final_report.get("errors"), list):
+        final_report["errors"] = []
+    post_processing_errors = []
+    report_file = None
+
+    try:
+        report_file = save_report(final_report, task_id)
+    except Exception as error:
+        post_processing_errors.append({
+            "stage": "save_initial_report",
+            "error": type(error).__name__ + ": " + str(error),
+        })
+        if status != "failed":
+            status = "completed_with_errors"
+
+    try:
+        update_task(task_id, status=status, stage=stage)
+    except Exception as error:
+        post_processing_errors.append({
+            "stage": "update_task_status",
+            "error": type(error).__name__ + ": " + str(error),
+        })
+        if status != "failed":
+            status = "completed_with_errors"
+
+    try:
+        append_task_record({
+            "task_id": task_id,
+            "task": task,
+            "status": status,
+            "mode": final_report.get("mode", "unknown"),
+            "report_version": final_report.get("report_version", "1.0.0"),
+            "report_path": str(report_file) if report_file else None,
+            "models": list(final_report.get("model_contributions", {}).keys()),
+        })
+    except Exception as error:
+        post_processing_errors.append({
+            "stage": "append_project_memory",
+            "error": type(error).__name__ + ": " + str(error),
+        })
+        if status != "failed":
+            status = "completed_with_errors"
+
+    if post_processing_errors:
+        final_report["post_processing_errors"] = list(post_processing_errors)
+        final_report["errors"].extend({
+            "model": "Coordinator",
+            "stage": item["stage"],
+            "error": item["error"],
+        } for item in post_processing_errors)
+        final_report["status"] = status
+
+        try:
+            update_task(task_id, status=status, stage=stage)
+        except Exception as error:
+            detail = {
+                "stage": "update_task_status_retry",
+                "error": type(error).__name__ + ": " + str(error),
+            }
+            post_processing_errors.append(detail)
+            final_report["post_processing_errors"] = list(post_processing_errors)
+            final_report["errors"].append({
+                "model": "Coordinator",
+                "stage": detail["stage"],
+                "error": detail["error"],
+            })
+
+        try:
+            report_file = save_report(final_report, task_id)
+        except Exception as error:
+            detail = {
+                "stage": "save_final_report",
+                "error": type(error).__name__ + ": " + str(error),
+            }
+            post_processing_errors.append(detail)
+            final_report["post_processing_errors"] = list(post_processing_errors)
+            final_report["errors"].append({
+                "model": "Coordinator",
+                "stage": detail["stage"],
+                "error": detail["error"],
+            })
+
+    record["status"] = status
+    record["stage"] = stage
     return {
         "task": record,
         "status": status,
@@ -87,9 +162,8 @@ def prepare_task(task):
         "semantic_synthesis_status": final_report.get("semantic_synthesis_status", "unknown"),
         "final_report": final_report,
         "approval_required": True,
-        "report_saved": str(report_file),
+        "report_saved": str(report_file) if report_file else None,
     }
-
 
 if __name__ == "__main__":
     if len(sys.argv) < 2:
