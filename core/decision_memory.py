@@ -1,13 +1,12 @@
 import json
-import os
 import uuid
 from pathlib import Path
 from datetime import datetime, timezone
 
 try:
-    from .project_memory import DEFAULT_MEMORY_FILE, _read_memory, memory_transaction
+    from .project_memory import DEFAULT_MEMORY_FILE, _atomic_write_json, _read_memory, memory_transaction
 except ImportError:
-    from project_memory import DEFAULT_MEMORY_FILE, _read_memory, memory_transaction
+    from project_memory import DEFAULT_MEMORY_FILE, _atomic_write_json, _read_memory, memory_transaction
 
 
 def _now():
@@ -15,13 +14,12 @@ def _now():
 
 
 def _write_memory(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(path.suffix + ".tmp")
-    temporary.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporary, path)
+    _atomic_write_json(path, data)
 
 
 def _append_event(data, event_type, decision, actor, note=""):
+    if actor is not None and not isinstance(actor, str):
+        raise ValueError("Decision actor must be a string when provided.")
     events = data.setdefault("decision_events", [])
     if not isinstance(events, list):
         raise ValueError("Project memory decision_events must be a list.")
@@ -66,7 +64,9 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None,
     if not title:
         raise ValueError("Decision title cannot be empty.")
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    with memory_transaction(path):
+    if actor is not None and not isinstance(actor, str):
+        raise ValueError("Decision actor must be a string when provided.")
+    with memory_transaction(path) as path:
         data = _read_memory(path)
         data["version"] = "1.1.0"
         decisions = data.setdefault("decisions", [])
@@ -94,13 +94,11 @@ def propose_decision(title, rationale="", source_task_id=None, memory_file=None,
 def resolve_decision(decision_id, status, actor, note="", memory_file=None):
     if status not in ("confirmed", "rejected"):
         raise ValueError("Decision status must be confirmed or rejected.")
-    if actor is None:
-        raise ValueError("An explicit user actor is required.")
-    actor = str(actor).strip()
-    if not actor:
-        raise ValueError("An explicit user actor is required.")
+    if not isinstance(actor, str) or not actor.strip():
+        raise ValueError("An explicit user actor string is required.")
+    actor = actor.strip()
     path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
-    with memory_transaction(path):
+    with memory_transaction(path) as path:
         data = _read_memory(path)
         decisions = data.setdefault("decisions", [])
         if not isinstance(decisions, list):
