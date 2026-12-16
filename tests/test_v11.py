@@ -359,9 +359,10 @@ class ReportBuilderV111Tests(unittest.TestCase):
             },
         ]
         report = build_report("Test task", stages)
-        self.assertEqual(report["model_stages_completed"], 1)
+        self.assertEqual(report["model_stages_completed"], 0)
         self.assertEqual(report["model_stages_total"], 1)
-        self.assertEqual(report["stages_completed"], 1)
+        self.assertEqual(report["model_stages_simulated"], 1)
+        self.assertEqual(report["stages_completed"], 0)
         self.assertTrue(report["final_report_generated"])
         self.assertEqual(report["semantic_synthesis_status"], "not_run_mock")
         self.assertEqual(report["stage_details"][1]["status"], "not_run_mock")
