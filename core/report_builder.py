@@ -46,16 +46,26 @@ def collect_stage_status(stages):
         items = _model_items(stage)
         raw_results = stage.get("results", [])
         if items:
-            successful = sum(1 for item in items if item.get("status") in ("success", "simulated"))
+            successful = sum(1 for item in items if item.get("status") == "success")
+            simulated = sum(1 for item in items if item.get("status") == "simulated")
             failed = sum(1 for item in items if item.get("status") == "error")
+            if failed:
+                stage_result_status = "completed_with_errors"
+            elif simulated and successful:
+                stage_result_status = "completed_with_simulation"
+            elif simulated:
+                stage_result_status = "simulated"
+            else:
+                stage_result_status = "completed"
             item = {
                 "stage": stage.get("stage"),
                 "name": stage.get("name", "Unknown Stage"),
                 "type": "model_stage",
                 "model_calls": len(items),
                 "successful_calls": successful,
+                "simulated_calls": simulated,
                 "failed_calls": failed,
-                "status": "completed" if failed == 0 else "completed_with_errors",
+                "status": stage_result_status,
             }
             if stage.get("review_rounds"):
                 item["review_rounds"] = stage["review_rounds"]
@@ -182,6 +192,11 @@ def build_report(task, stages, project_memory=None):
     model_stage_details = [item for item in stage_status if item.get("type") == "model_stage"]
     model_stages_total = len(model_stage_details)
     model_stages_completed = sum(1 for item in model_stage_details if item.get("status") == "completed")
+    model_stages_simulated = sum(1 for item in model_stage_details if item.get("status") == "simulated")
+    model_stages_with_simulation = sum(
+        1 for item in model_stage_details
+        if item.get("status") == "completed_with_simulation"
+    )
 
     def semantic_section(key, unavailable_status, note):
         if semantic is not None:
@@ -207,6 +222,8 @@ def build_report(task, stages, project_memory=None):
         "stages_completed": model_stages_completed,
         "model_stages_completed": model_stages_completed,
         "model_stages_total": model_stages_total,
+        "model_stages_simulated": model_stages_simulated,
+        "model_stages_with_simulation": model_stages_with_simulation,
         "final_report_generated": True,
         "semantic_synthesis_status": synthesis.get("status", "unknown"),
         "stage_details": stage_status,
