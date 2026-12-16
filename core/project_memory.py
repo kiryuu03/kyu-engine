@@ -41,6 +41,10 @@ def _atomic_write_json(path, data):
     try:
         if existing_mode is not None:
             os.chmod(temporary, existing_mode)
+    except Exception:
+        os.close(fd)
+        raise
+    try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
             stream.write(payload)
             stream.flush()
