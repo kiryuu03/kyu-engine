@@ -39,6 +39,10 @@ def prepare_task(task):
             "task": task,
             "mode": os.getenv("KIU_MODE", "mock").strip().lower(),
             "stages_completed": 0,
+            "model_stages_completed": 0,
+            "model_stages_total": 0,
+            "final_report_generated": True,
+            "semantic_synthesis_status": "not_run",
             "model_contributions": {},
             "errors": [{
                 "model": "Coordinator",
@@ -55,7 +59,8 @@ def prepare_task(task):
                 "decision_ledger_requires_explicit_user_action": True,
             },
         }
-    report_file = save_report(final_report)
+    final_report["task_id"] = record["task_id"]
+    report_file = save_report(final_report, record["task_id"])
     update_task(record["task_id"], status=status, stage=stage)
     append_task_record({
         "task_id": record["task_id"],
@@ -72,7 +77,10 @@ def prepare_task(task):
         "mode": final_report.get("mode", "unknown"),
         "project_memory": memory,
         "workflow": get_all_stages(),
-        "stages_completed": final_report.get("stages_completed", 0),
+        "stages_completed": final_report.get("model_stages_completed", final_report.get("stages_completed", 0)),
+        "model_stages_completed": final_report.get("model_stages_completed", 0),
+        "model_stages_total": final_report.get("model_stages_total", 0),
+        "semantic_synthesis_status": final_report.get("semantic_synthesis_status", "unknown"),
         "final_report": final_report,
         "approval_required": True,
         "report_saved": str(report_file),
