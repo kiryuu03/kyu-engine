@@ -7,13 +7,13 @@ try:
     from .task_manager import create_task, update_task
     from .workflow_engine import get_all_stages
     from .workflow_runner import run_workflow
-    from .report_builder import build_report, save_report
+    from .report_builder import REPORT_VERSION, build_report, save_report
     from .project_memory import load_project_memory, append_task_record
 except ImportError:
     from task_manager import create_task, update_task
     from workflow_engine import get_all_stages
     from workflow_runner import run_workflow
-    from report_builder import build_report, save_report
+    from report_builder import REPORT_VERSION, build_report, save_report
     from project_memory import load_project_memory, append_task_record
 
 BASE = Path(__file__).resolve().parent.parent
@@ -35,7 +35,7 @@ def prepare_task(task):
         status = "failed"
         stage = 0
         final_report = {
-            "report_version": "1.1.1",
+            "report_version": REPORT_VERSION,
             "task": task,
             "mode": os.getenv("KIU_MODE", "mock").strip().lower(),
             "stages_completed": 0,
