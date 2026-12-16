@@ -35,7 +35,7 @@ def prepare_task(task):
         status = "failed"
         stage = 0
         final_report = {
-            "report_version": "1.0.0",
+            "report_version": "1.1.1",
             "task": task,
             "mode": os.getenv("KIU_MODE", "mock").strip().lower(),
             "stages_completed": 0,
