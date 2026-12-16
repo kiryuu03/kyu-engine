@@ -165,7 +165,7 @@ async def on_message(message):
         _IN_FLIGHT.add(task_key)
 
     try:
-        await message.reply("任务已接收，正在执行五阶段流程……")
+        await message.reply("任务已接收，正在执行分析与报告流程……")
         result = await asyncio.to_thread(prepare_task, task)
         report = result["final_report"]
         names = ", ".join(report["model_contributions"].keys())
@@ -208,7 +208,7 @@ async def on_message(message):
             target = message.channel
         await target.send(summary[:1900])
         if target.id != message.channel.id:
-            await message.reply("五阶段流程完成，报告已发送到 #final-report。")
+            await message.reply("流程执行结束，报告已发送到 #final-report。")
     except Exception as error:
         print("TASK ERROR:", repr(error))
         await message.reply("任务执行失败，未将失败任务标记为成功。请检查 Codespaces 终端错误记录。")
