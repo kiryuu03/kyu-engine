@@ -1,10 +1,12 @@
 import json
 import multiprocessing
 import tempfile
+import threading
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from core.decision_memory import (
     list_decision_events,
@@ -12,10 +14,16 @@ from core.decision_memory import (
     propose_decision,
     resolve_decision,
 )
-from core.project_memory import append_task_record, memory_transaction
+from core.project_memory import (
+    append_task_record,
+    load_project_memory,
+    memory_transaction,
+)
+from core.report_builder import build_report, save_report
 
 
-def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker):
+def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker, barrier):
+    barrier.wait(timeout=20)
     for item_index in range(writes_per_worker):
         unique_id = f"{worker_index}-{item_index}"
         propose_decision(
@@ -30,6 +38,22 @@ def _multiprocess_memory_writer(memory_file, worker_index, writes_per_worker):
             },
             memory_file=memory_file,
         )
+
+
+def _transaction_waiter(memory_file, entered, release=None):
+    with memory_transaction(memory_file):
+        entered.set()
+        if release is not None:
+            if not release.wait(10):
+                raise TimeoutError("Timed out waiting to release memory transaction.")
+
+
+def _try_resolve(memory_file, decision_id, status):
+    try:
+        resolve_decision(decision_id, status, "concurrency-test", memory_file=memory_file)
+        return status
+    except ValueError:
+        return "rejected_by_state"
 
 
 class DecisionAuditV11Tests(unittest.TestCase):
@@ -76,7 +100,7 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(list_decision_events(self.memory_file), before)
 
     def test_invalid_actor_does_not_resolve_decision_or_add_event(self):
-        for invalid_actor in (None, "", "   "):
+        for invalid_actor in (None, "", "   ", 123, False, ["owner"]):
             with self.subTest(actor=invalid_actor):
                 item = propose_decision(
                     "Actor validation",
@@ -84,7 +108,6 @@ class DecisionAuditV11Tests(unittest.TestCase):
                     memory_file=self.memory_file,
                 )
                 before_events = list_decision_events(self.memory_file)
-
                 with self.assertRaises(ValueError):
                     resolve_decision(
                         item["decision_id"],
@@ -92,15 +115,19 @@ class DecisionAuditV11Tests(unittest.TestCase):
                         invalid_actor,
                         memory_file=self.memory_file,
                     )
-
                 current = next(
-                    decision
-                    for decision in list_decisions(self.memory_file)
+                    decision for decision in list_decisions(self.memory_file)
                     if decision["decision_id"] == item["decision_id"]
                 )
                 self.assertEqual(current["status"], "pending")
                 self.assertFalse(current["approved"])
                 self.assertEqual(list_decision_events(self.memory_file), before_events)
+
+    def test_proposal_actor_is_optional_but_must_be_string_when_provided(self):
+        item = propose_decision("Optional actor", memory_file=self.memory_file)
+        self.assertIsNone(item["actor"])
+        with self.assertRaises(ValueError):
+            propose_decision("Invalid actor", actor=123, memory_file=self.memory_file)
 
     def test_audit_limit_returns_latest_events(self):
         for index in range(4):
@@ -144,25 +171,45 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(len(data["decision_events"]), decision_count)
         self.assertEqual(len(data["history"]), history_count)
 
+    def test_two_threads_confirm_and_reject_only_one_terminal_state(self):
+        item = propose_decision("Racing decision", actor="owner", memory_file=self.memory_file)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(
+                lambda status: _try_resolve(self.memory_file, item["decision_id"], status),
+                ("confirmed", "rejected"),
+            ))
+        self.assertEqual(results.count("rejected_by_state"), 1)
+        stored = next(
+            decision for decision in list_decisions(self.memory_file)
+            if decision["decision_id"] == item["decision_id"]
+        )
+        self.assertIn(stored["status"], ("confirmed", "rejected"))
+        terminal_events = [
+            event for event in list_decision_events(self.memory_file)
+            if event["decision_id"] == item["decision_id"]
+            and event["event_type"] in ("confirmed", "rejected")
+        ]
+        self.assertEqual(len(terminal_events), 1)
+        self.assertEqual(terminal_events[0]["event_type"], stored["status"])
+
     def test_multiprocess_decision_and_history_writes_are_not_lost(self):
         worker_count = 6
-        writes_per_worker = 4
+        writes_per_worker = 8
         context = multiprocessing.get_context("spawn")
+        barrier = context.Barrier(worker_count)
         processes = [
             context.Process(
                 target=_multiprocess_memory_writer,
-                args=(str(self.memory_file), worker_index, writes_per_worker),
+                args=(str(self.memory_file), worker_index, writes_per_worker, barrier),
             )
             for worker_index in range(worker_count)
         ]
-
         for process in processes:
             process.start()
 
-        deadline = time.monotonic() + 30
+        deadline = time.monotonic() + 45
         for process in processes:
             process.join(max(0, deadline - time.monotonic()))
-
         still_running = [process for process in processes if process.is_alive()]
         for process in still_running:
             process.terminate()
@@ -175,20 +222,26 @@ class DecisionAuditV11Tests(unittest.TestCase):
             [0] * worker_count,
             "A multiprocess writer exited with an error.",
         )
-
         data = json.loads(self.memory_file.read_text(encoding="utf-8"))
         expected = worker_count * writes_per_worker
         self.assertEqual(len(data["decisions"]), expected)
         self.assertEqual(len(data["decision_events"]), expected)
         self.assertEqual(len(data["history"]), expected)
 
-    def test_memory_transaction_can_be_nested_for_same_path(self):
-        with memory_transaction(self.memory_file):
+    def test_memory_transaction_can_be_nested_without_deadlock(self):
+        completed = threading.Event()
+
+        def nested():
             with memory_transaction(self.memory_file):
                 with memory_transaction(self.memory_file):
-                    pass
+                    with memory_transaction(self.memory_file):
+                        completed.set()
 
-    def test_memory_transaction_uses_same_lock_for_symlink_alias(self):
+        worker = threading.Thread(target=nested, daemon=True)
+        worker.start()
+        self.assertTrue(completed.wait(2), "Nested transaction deadlocked.")
+
+    def _create_symlink(self):
         self.memory_file.write_text(
             json.dumps({"history": [], "decisions": [], "decision_events": []}),
             encoding="utf-8",
@@ -198,10 +251,139 @@ class DecisionAuditV11Tests(unittest.TestCase):
             alias.symlink_to(self.memory_file)
         except (NotImplementedError, OSError):
             self.skipTest("Symlinks are unavailable in this environment.")
+        return alias
+
+    def test_thread_using_symlink_alias_waits_for_real_path_lock(self):
+        alias = self._create_symlink()
+        entered = threading.Event()
+        completed = threading.Event()
 
         with memory_transaction(self.memory_file):
-            with memory_transaction(alias):
-                pass
+            worker = threading.Thread(
+                target=lambda: _transaction_waiter(alias, entered),
+                daemon=True,
+            )
+            worker.start()
+            self.assertFalse(entered.wait(0.5), "Alias transaction bypassed the in-process lock.")
+        self.assertTrue(entered.wait(3), "Alias transaction did not acquire the lock after release.")
+        completed.set()
+        worker.join(timeout=1)
+        self.assertTrue(alias.is_symlink())
+
+    def test_separate_process_using_symlink_alias_waits_for_file_lock(self):
+        alias = self._create_symlink()
+        context = multiprocessing.get_context("spawn")
+        entered = context.Event()
+        release = context.Event()
+        process = context.Process(
+            target=_transaction_waiter,
+            args=(str(alias), entered, release),
+        )
+        with memory_transaction(self.memory_file):
+            process.start()
+            self.assertFalse(entered.wait(0.75), "Separate process bypassed the canonical file lock.")
+        try:
+            self.assertTrue(entered.wait(5), "Separate process did not acquire lock after release.")
+        finally:
+            release.set()
+            process.join(timeout=5)
+            if process.is_alive():
+                process.terminate()
+                process.join()
+        self.assertEqual(process.exitcode, 0)
+
+    def test_write_through_symlink_preserves_alias_and_updates_target(self):
+        alias = self._create_symlink()
+        append_task_record(
+            {"task_id": "SYMLINK-TASK", "task": "Write through alias"},
+            memory_file=alias,
+        )
+        self.assertTrue(alias.is_symlink(), "Writing replaced the symlink itself.")
+        target_data = json.loads(self.memory_file.read_text(encoding="utf-8"))
+        alias_data = json.loads(alias.read_text(encoding="utf-8"))
+        self.assertEqual(target_data, alias_data)
+        self.assertEqual(target_data["history"][0]["task_id"], "SYMLINK-TASK")
+
+    def test_history_limit_validation_and_malformed_entries(self):
+        for invalid_limit in (None, -1, True, 1.5, "5"):
+            with self.subTest(limit=invalid_limit):
+                result = load_project_memory(self.memory_file, history_limit=invalid_limit)
+                self.assertFalse(result["memory_available"])
+                self.assertEqual(result["error"], "ValueError")
+
+        for collection in ("history", "decisions", "decision_events"):
+            self.memory_file.write_text(
+                json.dumps({collection: ["not-an-object"]}),
+                encoding="utf-8",
+            )
+            result = load_project_memory(self.memory_file)
+            self.assertFalse(result["memory_available"])
+            self.assertEqual(result["error"], "ValueError")
+
+    def test_history_limit_zero_and_positive_are_consistent(self):
+        for index in range(3):
+            append_task_record(
+                {"task_id": "HISTORY-" + str(index), "task": "History " + str(index)},
+                memory_file=self.memory_file,
+            )
+        self.assertEqual(load_project_memory(self.memory_file, history_limit=0)["history"], [])
+        self.assertEqual(
+            len(load_project_memory(self.memory_file, history_limit=2)["history"]),
+            2,
+        )
+
+
+class ReportBuilderV111Tests(unittest.TestCase):
+    def test_mock_synthesis_is_not_counted_as_a_completed_model_stage(self):
+        stages = [
+            {
+                "stage": 1,
+                "name": "Independent analysis",
+                "results": [{
+                    "model": "ChatGPT",
+                    "mode": "mock",
+                    "status": "simulated",
+                    "response": "mock result",
+                }],
+            },
+            {
+                "stage": 5,
+                "name": "Final synthesis",
+                "results": {
+                    "synthesis": {
+                        "status": "not_run_mock",
+                        "mode": "mock",
+                        "enabled": False,
+                    }
+                },
+            },
+        ]
+        report = build_report("Test task", stages)
+        self.assertEqual(report["model_stages_completed"], 1)
+        self.assertEqual(report["model_stages_total"], 1)
+        self.assertEqual(report["stages_completed"], 1)
+        self.assertTrue(report["final_report_generated"])
+        self.assertEqual(report["semantic_synthesis_status"], "not_run_mock")
+        self.assertEqual(report["stage_details"][1]["status"], "not_run_mock")
+        self.assertIn("policy", report["quality_control"])
+        self.assertNotIn("disagreements_preserved", report["quality_control"])
+
+    def test_two_task_reports_are_saved_without_overwriting(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("core.report_builder.BASE", Path(directory)):
+                first = save_report({"task": "first"}, "TASK-ONE")
+                second = save_report({"task": "second"}, "TASK-TWO")
+                self.assertNotEqual(first, second)
+                self.assertTrue(first.exists())
+                self.assertTrue(second.exists())
+                self.assertEqual(json.loads(first.read_text(encoding="utf-8"))["task"], "first")
+                self.assertEqual(json.loads(second.read_text(encoding="utf-8"))["task"], "second")
+
+    def test_report_requires_safe_task_identifier(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch("core.report_builder.BASE", Path(directory)):
+                with self.assertRaises(ValueError):
+                    save_report({"task": "unsafe"}, "...")
 
 
 if __name__ == "__main__":
