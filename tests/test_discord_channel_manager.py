@@ -54,9 +54,21 @@ class DiscordChannelLayoutPlanTests(unittest.TestCase):
             any(action[0] == "create_voice" and action[2] in existing_voice_names for action in plan)
         )
 
-    def test_plan_never_contains_delete_or_rename_actions(self):
-        plan = build_layout_plan([], [], [])
-        self.assertFalse(any(action[0].startswith(("delete", "rename")) for action in plan))
+    def test_plan_never_contains_delete_actions_and_supports_approved_styling(self):
+        plan = build_layout_plan(
+            list(CATEGORY_LAYOUT),
+            [("announcements", "📌 Information")],
+            [("常规", "🔊 Voice")],
+        )
+        self.assertFalse(any(action[0].startswith("delete") for action in plan))
+        self.assertIn(
+            ("rename_text", "announcements", "📢-announcements"),
+            plan,
+        )
+        self.assertIn(
+            ("rename_voice", "常规", "🎧-常规"),
+            plan,
+        )
 
 
 if __name__ == "__main__":
