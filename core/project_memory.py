@@ -43,6 +43,10 @@ def _atomic_write_json(path, data):
             os.chmod(temporary, existing_mode)
     except Exception:
         os.close(fd)
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
         raise
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
