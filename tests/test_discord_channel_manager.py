@@ -56,11 +56,13 @@ class DiscordChannelLayoutPlanTests(unittest.TestCase):
 
     def test_plan_never_contains_delete_actions_and_supports_approved_styling(self):
         plan = build_layout_plan(
-            list(CATEGORY_LAYOUT),
+            list(CATEGORY_LAYOUT) + ["INFORMATION", "VOICE"],
             [("announcements", "📌 Information")],
             [("常规", "🔊 Voice")],
         )
         self.assertFalse(any(action[0].startswith("delete") for action in plan))
+        self.assertIn(("rename_category", "INFORMATION", "📌 Information"), plan)
+        self.assertIn(("rename_category", "VOICE", "🔊 Voice"), plan)
         self.assertIn(
             ("rename_text", "announcements", "📢-announcements"),
             plan,
