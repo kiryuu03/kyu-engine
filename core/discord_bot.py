@@ -9,6 +9,7 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "core"))
 
 from coordinator import prepare_task
+from discord_channel_manager import apply_channel_layout, build_layout_plan
 from project_memory import load_project_memory
 from decision_memory import list_decisions, list_decision_events, propose_decision, resolve_decision
 
@@ -90,6 +91,74 @@ async def on_message(message):
     if message.author.bot:
         return
     content = message.content.strip()
+
+    if content in ("!channels", "!channels help"):
+        await message.reply(
+            "频道管理指令（仅项目所有者）：\\n"
+            "!channels plan - 预览预定的频道调整\\n"
+            "!channels apply - 创建缺少的分类/频道并移动指定频道。不会删除或重命名频道。"
+        )
+        return
+
+    if content in ("!channels plan", "!channels apply"):
+        if not _is_owner(message.author.id):
+            await message.reply("只有已配置的项目所有者可以管理服务器频道。")
+            return
+        if message.guild is None:
+            await message.reply("频道管理指令只能在服务器内使用。")
+            return
+        if content == "!channels apply":
+            bot_member = message.guild.me
+            if bot_member is None or not bot_member.guild_permissions.manage_channels:
+                await message.reply(
+                    "Bot 缺少 Manage Channels（管理频道）权限。请在 Discord 为 Kiu Engine Coordinator 身份组开启该权限后重试。"
+                )
+                return
+        try:
+            plan = build_layout_plan(
+                [category.name for category in message.guild.categories],
+                [(channel.name, channel.category.name if channel.category else None)
+                 for channel in message.guild.text_channels],
+                [(channel.name, channel.category.name if channel.category else None)
+                 for channel in message.guild.voice_channels],
+            )
+            if content == "!channels plan":
+                if not plan:
+                    await message.reply("频道布局已符合预定方案，没有需要调整的项目。")
+                else:
+                    lines = ["KIU ENGINE CHANNEL PLAN"]
+                    for action in plan:
+                        kind = action[0]
+                        if kind == "create_category":
+                            lines.append("+ 创建分类：" + action[1])
+                        elif kind == "create_text":
+                            lines.append("+ 创建文字频道：#" + action[2] + " → " + action[1])
+                        elif kind == "create_voice":
+                            lines.append("+ 创建语音频道：" + action[2] + " → " + action[1])
+                        elif kind == "move_text":
+                            lines.append("→ 移动文字频道：#" + action[2] + " → " + action[1])
+                        elif kind == "move_voice":
+                            lines.append("→ 移动语音频道：" + action[2] + " → " + action[1])
+                    lines.append("不会删除或重命名任何频道。")
+                    await message.reply("\\n".join(lines)[:1900])
+                return
+
+            results = await apply_channel_layout(message.guild)
+            if results:
+                await message.reply(
+                    "频道布局已执行。\\n" + "\\n".join("- " + item for item in results)[:1800]
+                )
+            else:
+                await message.reply("频道布局已符合预定方案，没有需要调整的项目。")
+        except discord.Forbidden:
+            await message.reply("Discord 拒绝了操作。请确认 Bot 的 Manage Channels 权限及频道层级限制。")
+        except discord.HTTPException as error:
+            print("CHANNEL MANAGEMENT HTTP ERROR:", repr(error))
+            await message.reply("Discord API 操作失败：" + type(error).__name__)
+        except Exception as error:
+            print("CHANNEL MANAGEMENT ERROR:", repr(error))
+            await message.reply("频道管理失败：" + type(error).__name__)
+        return
 
     if content == "!memory":
         try:
