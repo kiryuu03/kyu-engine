@@ -131,6 +131,8 @@ async def on_message(message):
                         kind = action[0]
                         if kind == "create_category":
                             lines.append("+ 创建分类：" + action[1])
+                        elif kind == "rename_category":
+                            lines.append("✏️ 重命名分类：" + action[1] + " → " + action[2])
                         elif kind == "create_text":
                             lines.append("+ 创建文字频道：#" + action[2] + " → " + action[1])
                         elif kind == "create_voice":
