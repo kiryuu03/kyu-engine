@@ -11,6 +11,7 @@ sys.path.insert(0, str(BASE / "core"))
 from coordinator import prepare_task
 from project_memory import load_project_memory
 from decision_memory import list_decisions, list_decision_events, propose_decision, resolve_decision
+from discord_summary import report_status_lines
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN", "").strip()
 OWNER_ID = os.getenv("KIU_OWNER_DISCORD_ID", "").strip()
@@ -190,12 +191,7 @@ async def on_message(message):
         synthesis_display = synthesis_labels.get(synthesis_status, synthesis_status)
         model_done = result.get("model_stages_completed", result["stages_completed"])
         model_total = result.get("model_stages_total", 0)
-        report_saved = result.get("report_saved")
-        report_saved_display = str(report_saved) if report_saved else "未保存（报告文件不可用）"
-        post_processing_errors = report.get("post_processing_errors", [])
-        post_processing_error_count = (
-            len(post_processing_errors) if isinstance(post_processing_errors, list) else 0
-        )
+        post_processing_line, report_line = report_status_lines(result)
         summary = (
             "KIU ENGINE FINAL REPORT\n"
             "任务：" + task + "\n"
@@ -206,9 +202,9 @@ async def on_message(message):
             "报告生成：是\n"
             "语义综合：" + synthesis_display + "\n"
             "模型记录：" + names + "\n"
-            "后处理错误：" + str(post_processing_error_count) + "\n"
+            post_processing_line + "\n"
             "最终批准：等待用户批准\n"
-            "报告：" + report_saved_display + "\n\n" + mode_notice
+            report_line + "\n\n" + mode_notice
         )
         target = discord.utils.get(message.guild.text_channels, name="final-report") if message.guild else None
         if target is None:
