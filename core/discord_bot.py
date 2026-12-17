@@ -94,8 +94,8 @@ async def on_message(message):
 
     if content in ("!channels", "!channels help"):
         await message.reply(
-            "频道管理指令（仅项目所有者）：\\n"
-            "!channels plan - 预览预定的频道调整\\n"
+            "频道管理指令（仅项目所有者）：\n"
+            "!channels plan - 预览预定的频道调整\n"
             "!channels apply - 创建缺少的分类/频道并移动指定频道。不会删除或重命名频道。"
         )
         return
@@ -140,13 +140,13 @@ async def on_message(message):
                         elif kind == "move_voice":
                             lines.append("→ 移动语音频道：" + action[2] + " → " + action[1])
                     lines.append("不会删除或重命名任何频道。")
-                    await message.reply("\\n".join(lines)[:1900])
+                    await message.reply("\n".join(lines)[:1900])
                 return
 
             results = await apply_channel_layout(message.guild)
             if results:
                 await message.reply(
-                    "频道布局已执行。\\n" + "\\n".join("- " + item for item in results)[:1800]
+                    "频道布局已执行。\n" + "\n".join("- " + item for item in results)[:1800]
                 )
             else:
                 await message.reply("频道布局已符合预定方案，没有需要调整的项目。")
