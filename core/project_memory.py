@@ -256,6 +256,10 @@ def append_task_record(task_record, memory_file=None):
             history.append(record)
             saved_record = record
         else:
+            if existing.get("task") != record["task"]:
+                raise ValueError(
+                    "Task ID collision: existing history belongs to a different task."
+                )
             # A retry for the same task updates its metadata instead of duplicating history.
             record["completed_at"] = existing.get("completed_at", record["completed_at"])
             existing.update(record)
