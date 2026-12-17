@@ -138,17 +138,34 @@ def memory_transaction(path):
                     lock_backend[1].locking(lock_file.fileno(), lock_backend[1].LK_UNLCK, 1)
 
 
+def _empty_memory():
+    return {
+        "project": "Kiu Evolution Engine",
+        "version": "1.1.0",
+        "history": [],
+        "decisions": [],
+        "confirmed_rules": [],
+        "ai_roles": {},
+        "important_principles": [],
+        "decision_events": [],
+    }
+
+
+def initialize_project_memory(memory_file=None):
+    """Create a new memory file only through an explicit initialization call."""
+    path = Path(memory_file) if memory_file else DEFAULT_MEMORY_FILE
+    with memory_transaction(path) as locked_path:
+        if locked_path.exists():
+            raise FileExistsError("Project memory already exists: " + str(locked_path))
+        _atomic_write_json(locked_path, _empty_memory())
+    return path
+
+
 def _read_memory(path):
     if not path.exists():
-        return {
-            "project": "Kiu Evolution Engine",
-            "version": "1.1.0",
-            "history": [],
-            "decisions": [],
-            "confirmed_rules": [],
-            "ai_roles": {},
-            "important_principles": [],
-        }
+        raise FileNotFoundError(
+            "Project memory is missing; explicit initialization is required: " + str(path)
+        )
     data = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(data, dict):
         raise ValueError("Project memory root must be a JSON object.")
@@ -231,7 +248,18 @@ def append_task_record(task_record, memory_file=None):
                 "confirmed decisions and require explicit user approval."
             ),
         }
-        history.append(record)
+        existing = next(
+            (item for item in history if item.get("task_id") == record["task_id"]),
+            None,
+        )
+        if existing is None:
+            history.append(record)
+            saved_record = record
+        else:
+            # A retry for the same task updates its metadata instead of duplicating history.
+            record["completed_at"] = existing.get("completed_at", record["completed_at"])
+            existing.update(record)
+            saved_record = existing
 
         _atomic_write_json(path, data)
-        return record
+        return saved_record
