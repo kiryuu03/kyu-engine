@@ -37,6 +37,14 @@ CATEGORY_LAYOUT = {
 }
 
 # Previously deployed names are accepted so the layout can rename them safely.
+LEGACY_CATEGORY_NAMES = {
+    "INFORMATION": "📌 Information",
+    "GENERAL": "💬 General",
+    "SOCIAL MEDIA": "📱 Social Media",
+    "AI WORKSPACE": "🤖 AI Workspace",
+    "VOICE": "🔊 Voice",
+}
+
 LEGACY_NAMES = {
     "announcements": "📢-announcements",
     "project-memory": "🧠-project-memory",
@@ -73,8 +81,15 @@ def build_layout_plan(categories, text_channels, voice_channels):
 
     actions = []
     for category_name, channels in CATEGORY_LAYOUT.items():
-        if category_name not in category_names:
+        legacy_category = next(
+            (old for old, new in LEGACY_CATEGORY_NAMES.items()
+             if new == category_name and old in category_names),
+            None,
+        )
+        if category_name not in category_names and legacy_category is None:
             actions.append(("create_category", category_name))
+        elif legacy_category is not None:
+            actions.append(("rename_category", legacy_category, category_name))
         for channel_name in channels["text"]:
             existing_name = _find_existing(text_map, channel_name)
             if existing_name is None:
@@ -101,9 +116,22 @@ async def apply_channel_layout(guild):
     categories = {category.name: category for category in guild.categories}
     for category_name in CATEGORY_LAYOUT:
         if category_name not in categories:
-            categories[category_name] = await guild.create_category(
-                category_name, reason="Kiu Engine owner-approved channel layout"
+            legacy_name = next(
+                (old for old, new in LEGACY_CATEGORY_NAMES.items()
+                 if new == category_name and old in categories),
+                None,
             )
+            if legacy_name is not None:
+                category = categories.pop(legacy_name)
+                await category.edit(
+                    name=category_name,
+                    reason="Kiu Engine owner-approved category styling",
+                )
+                categories[category_name] = category
+            else:
+                categories[category_name] = await guild.create_category(
+                    category_name, reason="Kiu Engine owner-approved channel layout"
+                )
 
     text_channels = {channel.name: channel for channel in guild.text_channels}
     voice_channels = {channel.name: channel for channel in guild.voice_channels}
