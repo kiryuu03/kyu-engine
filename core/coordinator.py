@@ -146,6 +146,45 @@ def prepare_task(task):
                 "error": detail["error"],
             })
 
+        # Re-upsert once after post-processing so retries repair report_path/status
+        # without creating a duplicate history entry for this task_id.
+        try:
+            append_task_record({
+                "task_id": task_id,
+                "task": task,
+                "status": status,
+                "mode": final_report.get("mode", "unknown"),
+                "report_version": final_report.get("report_version", REPORT_VERSION),
+                "report_path": str(report_file) if report_file else None,
+                "models": list(final_report.get("model_contributions", {}).keys()),
+            })
+        except Exception as error:
+            detail = {
+                "stage": "append_project_memory_retry",
+                "error": type(error).__name__ + ": " + str(error),
+            }
+            post_processing_errors.append(detail)
+            final_report["post_processing_errors"] = list(post_processing_errors)
+            final_report["errors"].append({
+                "model": "Coordinator",
+                "stage": detail["stage"],
+                "error": detail["error"],
+            })
+            try:
+                report_file = save_report(final_report, task_id)
+            except Exception as save_error:
+                save_detail = {
+                    "stage": "save_report_after_memory_retry",
+                    "error": type(save_error).__name__ + ": " + str(save_error),
+                }
+                post_processing_errors.append(save_detail)
+                final_report["post_processing_errors"] = list(post_processing_errors)
+                final_report["errors"].append({
+                    "model": "Coordinator",
+                    "stage": save_detail["stage"],
+                    "error": save_detail["error"],
+                })
+
     record["status"] = status
     record["stage"] = stage
     return {
