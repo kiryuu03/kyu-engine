@@ -135,6 +135,10 @@ async def on_message(message):
                             lines.append("+ 创建文字频道：#" + action[2] + " → " + action[1])
                         elif kind == "create_voice":
                             lines.append("+ 创建语音频道：" + action[2] + " → " + action[1])
+                        elif kind == "rename_text":
+                            lines.append("✏️ 重命名文字频道：#" + action[1] + " → #" + action[2])
+                        elif kind == "rename_voice":
+                            lines.append("✏️ 重命名语音频道：" + action[1] + " → " + action[2])
                         elif kind == "move_text":
                             lines.append("→ 移动文字频道：#" + action[2] + " → " + action[1])
                         elif kind == "move_voice":
