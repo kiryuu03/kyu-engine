@@ -1,8 +1,12 @@
 import json
+import os
+import re
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
+REPORT_VERSION = "1.1.1"
 SYNTHESIS_ARRAY_FIELDS = (
     "agreements", "disagreements", "evidence", "risks",
     "recommendations", "execution_steps", "unresolved_questions",
@@ -43,16 +47,26 @@ def collect_stage_status(stages):
         items = _model_items(stage)
         raw_results = stage.get("results", [])
         if items:
-            successful = sum(1 for item in items if item.get("status") in ("success", "simulated"))
+            successful = sum(1 for item in items if item.get("status") == "success")
+            simulated = sum(1 for item in items if item.get("status") == "simulated")
             failed = sum(1 for item in items if item.get("status") == "error")
+            if failed:
+                stage_result_status = "completed_with_errors"
+            elif simulated and successful:
+                stage_result_status = "completed_with_simulation"
+            elif simulated:
+                stage_result_status = "simulated"
+            else:
+                stage_result_status = "completed"
             item = {
                 "stage": stage.get("stage"),
                 "name": stage.get("name", "Unknown Stage"),
                 "type": "model_stage",
                 "model_calls": len(items),
                 "successful_calls": successful,
+                "simulated_calls": simulated,
                 "failed_calls": failed,
-                "status": "completed" if failed == 0 else "completed_with_errors",
+                "status": stage_result_status,
             }
             if stage.get("review_rounds"):
                 item["review_rounds"] = stage["review_rounds"]
@@ -176,9 +190,13 @@ def build_report(task, stages, project_memory=None):
     semantic = synthesis.get("content") if synthesis.get("status") == "validated" else None
     modes = detect_modes(model_results)
     stage_status = collect_stage_status(stages)
-    completed = sum(
-        1 for item in stage_status
-        if item["status"] in ("completed", "report_generated", "validated", "not_run_mock", "disabled")
+    model_stage_details = [item for item in stage_status if item.get("type") == "model_stage"]
+    model_stages_total = len(model_stage_details)
+    model_stages_completed = sum(1 for item in model_stage_details if item.get("status") == "completed")
+    model_stages_simulated = sum(1 for item in model_stage_details if item.get("status") == "simulated")
+    model_stages_with_simulation = sum(
+        1 for item in model_stage_details
+        if item.get("status") == "completed_with_simulation"
     )
 
     def semantic_section(key, unavailable_status, note):
@@ -198,11 +216,17 @@ def build_report(task, stages, project_memory=None):
 
     memory = project_memory if isinstance(project_memory, dict) else {}
     report = {
-        "report_version": "1.0.0",
+        "report_version": REPORT_VERSION,
         "created_at": datetime.now(timezone.utc).isoformat(),
         "task": task,
         "mode": modes,
-        "stages_completed": completed,
+        "stages_completed": model_stages_completed,
+        "model_stages_completed": model_stages_completed,
+        "model_stages_total": model_stages_total,
+        "model_stages_simulated": model_stages_simulated,
+        "model_stages_with_simulation": model_stages_with_simulation,
+        "final_report_generated": True,
+        "semantic_synthesis_status": synthesis.get("status", "unknown"),
         "stage_details": stage_status,
         "review_protocol": review_protocol,
         "project_memory": {
@@ -223,14 +247,18 @@ def build_report(task, stages, project_memory=None):
         "errors": extract_errors(model_results),
         "approval": {"required": True, "status": "waiting_for_user", "approved": False},
         "quality_control": {
-            "majority_vote_used_as_proof": False,
-            "disagreements_preserved": True,
-            "unverified_claims_marked": True,
-            "evidence_externally_verified": False,
+            "policy": [
+                "Majority vote is not treated as proof.",
+                "Disagreements must be preserved rather than erased.",
+                "Unverified claims must be marked.",
+                "External evidence verification is not performed by this report builder.",
+                "User approval is never automatic.",
+                "Semantic content requires human review.",
+                "Review rounds are sequential, not simultaneous.",
+                "Decision ledger changes require explicit user action.",
+            ],
             "automatic_user_approval": False,
-            "semantic_content_requires_human_review": True,
-            "review_rounds_are_sequential_not_simultaneous": True,
-            "decision_ledger_requires_explicit_user_action": True,
+            "evidence_externally_verified": False,
         },
         "notice": (
             "Validated Stage 5 JSON means structurally valid model-generated content only. "
@@ -243,11 +271,32 @@ def build_report(task, stages, project_memory=None):
     return report
 
 
-def save_report(report):
+def save_report(report, task_id):
+    """Save one report per task using an atomic replacement."""
+    task_token = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(task_id)).strip("._-")
+    if not task_token:
+        raise ValueError("A non-empty task_id is required to save a report.")
     report_dir = BASE / "reports"
-    report_dir.mkdir(exist_ok=True)
-    report_file = report_dir / "final_report.json"
-    report_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    report_dir.mkdir(parents=True, exist_ok=True)
+    report_file = report_dir / ("final_report_" + task_token + ".json")
+    payload = json.dumps(report, ensure_ascii=False, indent=2) + "\n"
+    fd, temporary_name = tempfile.mkstemp(
+        prefix="." + report_file.name + ".",
+        suffix=".tmp",
+        dir=str(report_dir),
+    )
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, report_file)
+    finally:
+        try:
+            temporary.unlink()
+        except FileNotFoundError:
+            pass
     return report_file
 
 

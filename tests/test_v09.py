@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from core.project_memory import append_task_record, load_project_memory
+from core.project_memory import append_task_record, initialize_project_memory, load_project_memory
 
 
 class ProjectMemoryV09Tests(unittest.TestCase):
@@ -62,11 +62,27 @@ class ProjectMemoryV09Tests(unittest.TestCase):
         self.assertEqual(loaded["history"], [])
         self.assertIn("error", loaded)
 
-    def test_missing_memory_returns_safe_empty_structure(self):
+    def test_missing_memory_is_unavailable_and_is_not_recreated_by_writes(self):
+        loaded = load_project_memory(self.memory_file)
+        self.assertFalse(loaded["memory_available"])
+        self.assertEqual(loaded["error"], "FileNotFoundError")
+        self.assertIn("explicit initialization", loaded["warning"])
+        self.assertFalse(self.memory_file.exists())
+        with self.assertRaises(FileNotFoundError):
+            append_task_record(
+                {"task_id": "missing-memory-task", "task": "Must not recreate memory"},
+                self.memory_file,
+            )
+        self.assertFalse(self.memory_file.exists())
+
+    def test_explicit_initialization_creates_memory_and_refuses_overwrite(self):
+        initialize_project_memory(self.memory_file)
         loaded = load_project_memory(self.memory_file)
         self.assertTrue(loaded["memory_available"])
         self.assertEqual(loaded["history"], [])
-        self.assertEqual(loaded["history_metadata"]["available_entries"], 0)
+        self.assertEqual(loaded["decision_events"], [])
+        with self.assertRaises(FileExistsError):
+            initialize_project_memory(self.memory_file)
 
 
 if __name__ == "__main__":

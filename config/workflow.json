@@ -1,17 +1,25 @@
 {
   "workflow_name": "Kiu Evolution Engine Collaboration",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "stages": [
     {
       "id": 1,
       "name": "Independent Analysis",
-      "participants": ["ChatGPT", "Gemini", "Claude"],
+      "participants": [
+        "ChatGPT",
+        "Gemini",
+        "Claude"
+      ],
       "rule": "Each model analyzes independently without seeing other models' answers."
     },
     {
       "id": 2,
       "name": "Cross Review",
-      "participants": ["ChatGPT", "Gemini", "Claude"],
+      "participants": [
+        "ChatGPT",
+        "Gemini",
+        "Claude"
+      ],
       "rounds": [
         "Initial Cross Review: independently review the other Stage 1 analyses.",
         "Response to Peer Reviews: review all available first-round reviews, answer critiques, and revise positions."
@@ -21,13 +29,19 @@
     {
       "id": 3,
       "name": "Claude Independent Review",
-      "participants": ["Claude"],
+      "participants": [
+        "Claude"
+      ],
       "rule": "Identify logical errors, risks and missing information. Provide a complete alternative plan."
     },
     {
       "id": 4,
       "name": "Final Joint Review",
-      "participants": ["ChatGPT", "Gemini", "Claude"],
+      "participants": [
+        "ChatGPT",
+        "Gemini",
+        "Claude"
+      ],
       "rounds": [
         "Independent Final Review: each model independently reviews the shared Stage 1-3 record.",
         "Joint Reconciliation Review: each model responds to the first-round opinions and identifies resolved and unresolved disputes."
@@ -37,17 +51,28 @@
     {
       "id": 5,
       "name": "Final Report",
-      "participants": ["Coordinator"],
+      "participants": [
+        "Coordinator"
+      ],
       "rule": "Produce a structured report containing agreements, disagreements, evidence status, risks, recommendations, execution steps and unresolved questions. User approval remains required."
     }
   ],
   "memory": {
     "execution_history": "Read-only context for prior task executions; never treat a completed task as an approved decision.",
     "decision_ledger": "Pending, confirmed and rejected decisions are stored separately. Only an explicit owner action can confirm or reject a pending decision.",
-    "discord_commands": ["!memory", "!decisions", "!decision propose <text>", "!decision confirm <ID>", "!decision reject <ID> <reason>"]
+    "discord_commands": [
+      "!memory",
+      "!decisions",
+      "!decision propose <text>",
+      "!decision confirm <ID>",
+      "!decision reject <ID> <reason>",
+      "!decision-log"
+    ],
+    "decision_audit_log": "Append-only event history for proposal, confirmation and rejection actions, including actor and timestamp."
   },
   "final_approval": "User must approve important project decisions.",
   "majority_vote": false,
   "preserve_disagreements": true,
-  "default_mode": "mock"
+  "default_mode": "mock",
+  "discord_task_protection": "Block identical task submissions in the same channel while the first execution is in flight; this is process-local protection, not durable cross-process idempotency."
 }

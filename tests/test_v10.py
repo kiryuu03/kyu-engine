@@ -4,15 +4,24 @@ import unittest
 from pathlib import Path
 
 from core.decision_memory import list_decisions, propose_decision, resolve_decision
+from core import report_builder
+from core.project_memory import initialize_project_memory
 
 
 class DecisionMemoryV10Tests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.memory_file = Path(self.temp_dir.name) / "project_history.json"
+        initialize_project_memory(self.memory_file)
 
     def tearDown(self):
         self.temp_dir.cleanup()
+
+    def test_proposal_does_not_create_a_missing_memory_file(self):
+        missing_file = Path(self.temp_dir.name) / "missing_memory.json"
+        with self.assertRaises(FileNotFoundError):
+            propose_decision("Must not recreate missing memory", memory_file=missing_file)
+        self.assertFalse(missing_file.exists())
 
     def test_proposal_is_pending_and_not_approved(self):
         item = propose_decision("Use Discord as the user interface", memory_file=self.memory_file)
@@ -71,7 +80,7 @@ class DecisionMemoryV10Tests(unittest.TestCase):
             "decision_metadata": {"available_entries": 2, "pending": 1, "confirmed": 1, "rejected": 0},
         }
         report = build_report("test", [], project_memory=memory)
-        self.assertEqual(report["report_version"], "1.0.0")
+        self.assertEqual(report["report_version"], report_builder.REPORT_VERSION)
         self.assertEqual(report["project_memory"]["decisions"]["pending"], 1)
         self.assertFalse(report["approval"]["approved"])
 
