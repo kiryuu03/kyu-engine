@@ -379,6 +379,11 @@ class DecisionAuditV11Tests(unittest.TestCase):
         self.assertEqual(second["report_path"], "reports/final_report_IDEMPOTENT-TASK.json")
         self.assertEqual(saved["history"][0]["status"], "completed_with_errors")
         self.assertEqual(first["completed_at"], second["completed_at"])
+        with self.assertRaisesRegex(ValueError, "Task ID collision"):
+            append_task_record(
+                {"task_id": "IDEMPOTENT-TASK", "task": "A different task"},
+                memory_file=self.memory_file,
+            )
 
 
 
@@ -492,8 +497,12 @@ class CoordinatorPostProcessingTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed_with_errors")
         self.assertEqual(result["report_saved"], str(report_path))
         self.assertTrue(result["final_report"]["final_report_generated"])
-        self.assertEqual(len(result["final_report"]["post_processing_errors"]), 1)
+        self.assertEqual(len(result["final_report"]["post_processing_errors"]), 2)
         self.assertIn("Malformed project memory entry", result["final_report"]["post_processing_errors"][0]["error"])
+        self.assertEqual(
+            result["final_report"]["post_processing_errors"][1]["stage"],
+            "append_project_memory_retry",
+        )
         self.assertGreaterEqual(save_report_mock.call_count, 2)
         self.assertEqual(update_task_mock.call_args_list[-1].kwargs["status"], "completed_with_errors")
 
