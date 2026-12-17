@@ -17,6 +17,12 @@ class DecisionMemoryV10Tests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_proposal_does_not_create_a_missing_memory_file(self):
+        missing_file = Path(self.temp_dir.name) / "missing_memory.json"
+        with self.assertRaises(FileNotFoundError):
+            propose_decision("Must not recreate missing memory", memory_file=missing_file)
+        self.assertFalse(missing_file.exists())
+
     def test_proposal_is_pending_and_not_approved(self):
         item = propose_decision("Use Discord as the user interface", memory_file=self.memory_file)
         saved = json.loads(self.memory_file.read_text(encoding="utf-8"))
