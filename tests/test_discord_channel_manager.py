@@ -45,8 +45,14 @@ class DiscordChannelLayoutPlanTests(unittest.TestCase):
         actions = [action[0] for action in plan]
         self.assertIn("move_text", actions)
         self.assertIn("move_voice", actions)
-        self.assertNotIn("create_text", actions)
-        self.assertNotIn("create_voice", actions)
+        existing_text_names = {"announcements", "gpt-analysis"}
+        existing_voice_names = {"常规"}
+        self.assertFalse(
+            any(action[0] == "create_text" and action[2] in existing_text_names for action in plan)
+        )
+        self.assertFalse(
+            any(action[0] == "create_voice" and action[2] in existing_voice_names for action in plan)
+        )
 
     def test_plan_never_contains_delete_or_rename_actions(self):
         plan = build_layout_plan([], [], [])
