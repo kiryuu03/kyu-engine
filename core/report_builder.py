@@ -258,6 +258,7 @@ def build_report(task, stages, project_memory=None):
                 "Decision ledger changes require explicit user action.",
             ],
             "automatic_user_approval": False,
+            "review_rounds_are_sequential_not_simultaneous": True,
             "evidence_externally_verified": False,
         },
         "notice": (
