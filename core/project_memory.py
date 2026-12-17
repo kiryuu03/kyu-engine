@@ -189,8 +189,13 @@ def load_project_memory(memory_file=None, history_limit=DEFAULT_HISTORY_LIMIT):
     try:
         data = _read_memory(path)
     except (OSError, json.JSONDecodeError, ValueError) as error:
+        warning = (
+            "Project memory file is missing; explicit initialization is required."
+            if isinstance(error, FileNotFoundError)
+            else "Project memory could not be loaded."
+        )
         return {
-            "warning": "Project memory could not be loaded.",
+            "warning": warning,
             "error": type(error).__name__,
             "history": [],
             "decisions": [],
