@@ -66,7 +66,9 @@
       "!decision propose <text>",
       "!decision confirm <ID>",
       "!decision reject <ID> <reason>",
-      "!decision-log"
+      "!decision-log",
+      "!channels plan",
+      "!channels apply"
     ],
     "decision_audit_log": "Append-only event history for proposal, confirmation and rejection actions, including actor and timestamp."
   },
