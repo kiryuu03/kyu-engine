@@ -5,12 +5,14 @@ from pathlib import Path
 
 from core.decision_memory import list_decisions, propose_decision, resolve_decision
 from core import report_builder
+from core.project_memory import initialize_project_memory
 
 
 class DecisionMemoryV10Tests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.memory_file = Path(self.temp_dir.name) / "project_history.json"
+        initialize_project_memory(self.memory_file)
 
     def tearDown(self):
         self.temp_dir.cleanup()
