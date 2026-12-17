@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
-from core import coordinator
+from core import coordinator, project_memory
 from core.decision_memory import (
     list_decision_events,
     list_decisions,
@@ -21,6 +21,7 @@ from core.project_memory import (
     append_task_record,
     load_project_memory,
     memory_transaction,
+    initialize_project_memory,
 )
 from core.report_builder import REPORT_VERSION, build_report, save_report
 
@@ -68,6 +69,7 @@ class DecisionAuditV11Tests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.memory_file = Path(self.temp_dir.name) / "project_history.json"
+        initialize_project_memory(self.memory_file)
 
     def tearDown(self):
         self.temp_dir.cleanup()
@@ -358,8 +360,109 @@ class DecisionAuditV11Tests(unittest.TestCase):
         )
 
 
+    def test_append_task_record_retry_updates_existing_task_instead_of_duplicating(self):
+        first = append_task_record(
+            {"task_id": "IDEMPOTENT-TASK", "task": "Retry-safe task", "report_path": None},
+            memory_file=self.memory_file,
+        )
+        second = append_task_record(
+            {
+                "task_id": "IDEMPOTENT-TASK",
+                "task": "Retry-safe task",
+                "report_path": "reports/final_report_IDEMPOTENT-TASK.json",
+                "status": "completed_with_errors",
+            },
+            memory_file=self.memory_file,
+        )
+        saved = json.loads(self.memory_file.read_text(encoding="utf-8"))
+        self.assertEqual(len(saved["history"]), 1)
+        self.assertEqual(second["report_path"], "reports/final_report_IDEMPOTENT-TASK.json")
+        self.assertEqual(saved["history"][0]["status"], "completed_with_errors")
+        self.assertEqual(first["completed_at"], second["completed_at"])
+
+
 
 class CoordinatorPostProcessingTests(unittest.TestCase):
+    def test_report_retry_success_updates_memory_report_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory_file = Path(directory) / "project_history.json"
+            project_memory.initialize_project_memory(memory_file)
+            task_record = {"task_id": "REPORT-RETRY-TASK", "task": "Test report path retry"}
+            report = {
+                "report_version": REPORT_VERSION,
+                "final_report_generated": True,
+                "mode": "mock",
+                "errors": [],
+                "model_contributions": {},
+            }
+            report_path = Path(directory) / "reports" / "final_report_REPORT-RETRY-TASK.json"
+            append_calls = []
+
+            def append_to_test_memory(item):
+                append_calls.append(dict(item))
+                return project_memory.append_task_record(item, memory_file=memory_file)
+
+            with (
+                patch.object(coordinator, "load_memory", return_value={"memory_available": True}),
+                patch.object(coordinator, "create_task", return_value=task_record),
+                patch.object(coordinator, "run_workflow", return_value=[]),
+                patch.object(coordinator, "build_report", return_value=report),
+                patch.object(
+                    coordinator,
+                    "save_report",
+                    side_effect=[OSError("initial save failed"), report_path],
+                ),
+                patch.object(coordinator, "update_task"),
+                patch.object(coordinator, "append_task_record", side_effect=append_to_test_memory),
+                patch.object(coordinator, "get_all_stages", return_value=[]),
+            ):
+                result = coordinator.prepare_task("Test report path retry")
+
+            saved = json.loads(memory_file.read_text(encoding="utf-8"))
+            self.assertEqual(result["report_saved"], str(report_path))
+            self.assertEqual(len(saved["history"]), 1)
+            self.assertEqual(saved["history"][0]["report_path"], str(report_path))
+            self.assertEqual(len(append_calls), 2)
+
+    def test_memory_append_failure_is_retried_once_without_duplicate_history(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory_file = Path(directory) / "project_history.json"
+            project_memory.initialize_project_memory(memory_file)
+            task_record = {"task_id": "MEMORY-RETRY-TASK", "task": "Test memory retry"}
+            report = {
+                "report_version": REPORT_VERSION,
+                "final_report_generated": True,
+                "mode": "mock",
+                "errors": [],
+                "model_contributions": {},
+            }
+            report_path = Path(directory) / "final_report_MEMORY-RETRY-TASK.json"
+            attempts = {"count": 0}
+
+            def flaky_append(item):
+                attempts["count"] += 1
+                if attempts["count"] == 1:
+                    raise OSError("temporary memory write failure")
+                return project_memory.append_task_record(item, memory_file=memory_file)
+
+            with (
+                patch.object(coordinator, "load_memory", return_value={"memory_available": True}),
+                patch.object(coordinator, "create_task", return_value=task_record),
+                patch.object(coordinator, "run_workflow", return_value=[]),
+                patch.object(coordinator, "build_report", return_value=report),
+                patch.object(coordinator, "save_report", return_value=report_path),
+                patch.object(coordinator, "update_task"),
+                patch.object(coordinator, "append_task_record", side_effect=flaky_append),
+                patch.object(coordinator, "get_all_stages", return_value=[]),
+            ):
+                result = coordinator.prepare_task("Test memory retry")
+
+            saved = json.loads(memory_file.read_text(encoding="utf-8"))
+            self.assertEqual(attempts["count"], 2)
+            self.assertEqual(len(saved["history"]), 1)
+            self.assertEqual(saved["history"][0]["report_path"], str(report_path))
+            self.assertEqual(result["status"], "completed_with_errors")
+
     def test_memory_append_failure_does_not_turn_completed_work_into_total_failure(self):
         task_record = {"task_id": "POSTPROCESS-TASK", "task": "Test isolated post-processing"}
         report = {
