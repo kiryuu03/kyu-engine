@@ -66,6 +66,7 @@ class ProjectMemoryV09Tests(unittest.TestCase):
         loaded = load_project_memory(self.memory_file)
         self.assertFalse(loaded["memory_available"])
         self.assertEqual(loaded["error"], "FileNotFoundError")
+        self.assertIn("explicit initialization", loaded["warning"])
         self.assertFalse(self.memory_file.exists())
         with self.assertRaises(FileNotFoundError):
             append_task_record(
